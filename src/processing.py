@@ -1,0 +1,96 @@
+"""Audio loading, the effect chain, and export.
+
+Internal audio convention: float32 NumPy arrays shaped (num_channels, num_samples),
+which is exactly what ``pedalboard`` and its AudioFile reader/writer use. The player
+transposes to (num_samples, num_channels) at the last moment for sounddevice.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from pedalboard import LowShelfFilter, Pedalboard, Reverb, time_stretch
+from pedalboard.io import AudioFile
+
+
+@dataclass
+class Params:
+    """Effect settings driven by the UI sliders."""
+
+    speed: float = 1.0        # playback speed multiplier (0.5 = half speed / "slowed")
+    pitch: float = 0.0        # pitch shift in semitones (independent of speed)
+    reverb: float = 0.0       # wet amount, 0.0 .. 1.0
+    bass: float = 0.0         # low-shelf boost in dB (0 .. ~15)
+
+    def is_identity(self) -> bool:
+        return (
+            abs(self.speed - 1.0) < 1e-3
+            and abs(self.pitch) < 1e-3
+            and self.reverb < 1e-3
+            and self.bass < 1e-3
+        )
+
+
+# --- Presets -----------------------------------------------------------------
+PRESETS: dict[str, Params] = {
+    "Slowed + Reverb": Params(speed=0.85, pitch=0.0, reverb=0.40, bass=4.0),
+    "Nightcore": Params(speed=1.30, pitch=5.0, reverb=0.0, bass=0.0),
+}
+
+
+def load_audio(path: str) -> tuple[np.ndarray, int]:
+    """Read any common audio file -> (float32 array (channels, samples), samplerate)."""
+    with AudioFile(path) as f:
+        samples = f.read(f.frames)          # shape: (channels, samples), float32
+        samplerate = int(f.samplerate)
+    if samples.ndim == 1:
+        samples = samples[np.newaxis, :]
+    return samples.astype(np.float32), samplerate
+
+
+def process(source: np.ndarray, samplerate: int, p: Params) -> np.ndarray:
+    """Apply the full effect chain.
+
+    Args:
+        source: (channels, samples) float32 — the ORIGINAL, unprocessed audio.
+        samplerate: sample rate in Hz.
+        p: effect parameters.
+
+    Returns:
+        (channels, samples) float32 processed audio.
+    """
+    audio = source
+
+    # 1) Speed + pitch together via a single high-quality time-stretch pass.
+    #    stretch_factor > 1 makes the clip LONGER (slower), so it is 1/speed.
+    if abs(p.speed - 1.0) > 1e-3 or abs(p.pitch) > 1e-3:
+        audio = time_stretch(
+            audio,
+            samplerate,
+            stretch_factor=1.0 / p.speed,
+            pitch_shift_in_semitones=p.pitch,
+        )
+
+    # 2) Frequency-domain effects: bass low-shelf, then reverb.
+    board = Pedalboard(
+        [
+            LowShelfFilter(cutoff_frequency_hz=150.0, gain_db=p.bass),
+            Reverb(
+                room_size=0.6,
+                damping=0.5,
+                wet_level=float(p.reverb),
+                dry_level=1.0,
+                width=1.0,
+            ),
+        ]
+    )
+    processed = board(audio, samplerate)
+    return np.ascontiguousarray(processed, dtype=np.float32)
+
+
+def export_audio(audio_ch_first: np.ndarray, samplerate: int, path: str) -> None:
+    """Write processed audio (channels, samples) to WAV/MP3/FLAC by extension."""
+    num_channels = audio_ch_first.shape[0]
+    with AudioFile(path, "w", samplerate=samplerate, num_channels=num_channels) as f:
+        f.write(audio_ch_first)

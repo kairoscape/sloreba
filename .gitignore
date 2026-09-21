@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Audio scratch / exports
+exports/
+*.rendered.wav
+*.rendered.mp3
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

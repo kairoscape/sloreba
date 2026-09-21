@@ -1,0 +1,15 @@
+# Core GUI
+PySide6>=6.6
+
+# Audio effects (reverb, filters, time-stretch, pitch shift) + file I/O
+pedalboard>=0.9.12
+
+# Real-time playback / audio device output
+sounddevice>=0.4.6
+
+# Numerics + waveform plotting
+numpy>=1.24
+pyqtgraph>=0.13
+
+# Simple, reliable audio file writing (WAV) fallback
+soundfile>=0.12
