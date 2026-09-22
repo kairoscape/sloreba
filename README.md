@@ -11,6 +11,8 @@ with Python + Qt. Load a track, drag the sliders, hear the change, export the re
 - 🎵 **Pitch shift** (±12 semitones, independent of speed)
 - 🔊 **Bass boost** (low-shelf, 0–100%)
 - ⭐ **Presets**: *Slowed + Reverb*, *Nightcore*
+- 🎭 **Character effects** (stackable toggles): *Underwater* (low-pass), *Telephone*
+  (band-pass + grit), *8D Audio* (rotating auto-pan)
 - 📈 **Waveform** with click-to-seek and a moving playhead
 - ▶️ **Preview** — re-renders when you release a slider (see *Live preview* below)
 - 💾 **Export** to WAV / MP3 / FLAC

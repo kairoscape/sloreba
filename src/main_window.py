@@ -112,6 +112,15 @@ class MainWindow(QtWidgets.QMainWindow):
         preset_row.addStretch(1)
         root.addLayout(preset_row)
 
+        # Character effects (stackable toggles)
+        fx_row = QtWidgets.QHBoxLayout()
+        fx_row.addWidget(QtWidgets.QLabel("Effects:"))
+        self.fx_underwater = self._add_fx_toggle(fx_row, "Underwater")
+        self.fx_telephone = self._add_fx_toggle(fx_row, "Telephone")
+        self.fx_8d = self._add_fx_toggle(fx_row, "8D Audio")
+        fx_row.addStretch(1)
+        root.addLayout(fx_row)
+
         # Sliders
         grid = QtWidgets.QGridLayout()
         self.speed = self._add_slider(grid, 0, "Speed", 50, 200, 100, self._fmt_speed)
@@ -145,6 +154,13 @@ class MainWindow(QtWidgets.QMainWindow):
         grid.addWidget(value, row, 2)
         return slider
 
+    def _add_fx_toggle(self, row, label):
+        btn = QtWidgets.QPushButton(label)
+        btn.setCheckable(True)
+        btn.toggled.connect(self._request_render)
+        row.addWidget(btn)
+        return btn
+
     @staticmethod
     def _fmt_speed(v: int) -> str:
         return f"{v / 100:.2f}x"
@@ -173,6 +189,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._filename = ""
         self.title_label.setText("No file loaded")
         self._wave_curve.setData([], [])
+        for btn in (self.fx_underwater, self.fx_telephone, self.fx_8d):
+            btn.blockSignals(True)
+            btn.setChecked(False)
+            btn.blockSignals(False)
         self.play_btn.setEnabled(False)
         self.export_btn.setEnabled(False)
         self.status_label.setText("Load an audio file to begin.")
@@ -183,6 +203,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.reverb.setValue(int(round(p.reverb * 100)))
         self.pitch.setValue(int(round(p.pitch)))
         self.bass.setValue(int(round(p.bass / 15.0 * 100)))
+        # Sync effect toggles without each one firing its own render.
+        for btn, val in (
+            (self.fx_underwater, p.underwater),
+            (self.fx_telephone, p.telephone),
+            (self.fx_8d, p.eightd),
+        ):
+            btn.blockSignals(True)
+            btn.setChecked(val)
+            btn.blockSignals(False)
         self._request_render()
 
     def _current_params(self) -> Params:
@@ -191,6 +220,9 @@ class MainWindow(QtWidgets.QMainWindow):
             pitch=float(self.pitch.value()),
             reverb=self.reverb.value() / 100.0,
             bass=self.bass.value() / 100.0 * 15.0,
+            underwater=self.fx_underwater.isChecked(),
+            telephone=self.fx_telephone.isChecked(),
+            eightd=self.fx_8d.isChecked(),
         )
 
     def _toggle_play(self) -> None:
