@@ -63,12 +63,13 @@ def process(source: np.ndarray, samplerate: int, p: Params) -> np.ndarray:
     audio = source
 
     # 1) Speed + pitch together via a single high-quality time-stretch pass.
-    #    stretch_factor > 1 makes the clip LONGER (slower), so it is 1/speed.
+    #    pedalboard's stretch_factor behaves as a SPEED/tempo multiplier:
+    #    0.75 -> 0.75x speed (longer/slower), 1.3 -> faster/shorter. So it equals speed.
     if abs(p.speed - 1.0) > 1e-3 or abs(p.pitch) > 1e-3:
         audio = time_stretch(
             audio,
             samplerate,
-            stretch_factor=1.0 / p.speed,
+            stretch_factor=p.speed,
             pitch_shift_in_semitones=p.pitch,
         )
 
