@@ -1,15 +1,18 @@
-# Core GUI
-PySide6>=6.6
+# GUI
+PySide6-Essentials>=6.6
 
-# Audio effects (reverb, filters, time-stretch, pitch shift) + file I/O
+# Effects (Freeverb reverb, MP3 read/write)
 pedalboard>=0.9.12
 
-# Real-time playback / audio device output
+# Live time-stretch (Rubber Band R3, real-time mode)
+pylibrb>=0.1.2
+
+# Filters, numerics
+numpy>=1.24
+scipy>=1.11
+
+# Sound card output
 sounddevice>=0.4.6
 
-# Numerics + waveform plotting
-numpy>=1.24
-pyqtgraph>=0.13
-
-# Simple, reliable audio file writing (WAV) fallback
-soundfile>=0.12
+# Song titles/artists for the song list
+mutagen>=1.47

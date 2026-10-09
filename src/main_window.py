@@ -1,318 +1,649 @@
-"""The Qt UI: file bar, waveform, presets, effect sliders, transport, export."""
+"""Slowverb's one screen.
+
+SCREEN CONTRACT
+- USER: someone at their computer with headphones on, wanting a slowed + reverb version of a
+  song they already have.
+- JOB: pick a song, find the sound by ear, save it.
+- SEE FIRST: the song card — its title and the big play button (before a song is picked: the
+  "Choose a song" button).
+- GLANCE: the sound presets, and the three core sliders (Speed, Reverb, Bass).
+- ON TAP: "More" — pitch, keep-original-pitch, Underwater / Telephone / 8D; the song list.
+- OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
+- PRIMARY ACTION: "Save to Music" (the only filled button once a song is loaded).
+"""
 
 from __future__ import annotations
 
 import os
+import traceback
+from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
-os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")
-import pyqtgraph as pg  # noqa: E402  (must be imported after the Qt binding)
+from .audio_io import (
+    AUDIO_EXTS, EXPORT_DIR, SEARCH_DIRS, Song, export_name, load_audio, render, save_mp3,
+    scan_library, unique_path,
+)
+from .dsp import PRESETS, Params
+from .player import Player
+from .widgets import (
+    MUTED, STYLE, TEXT, FlowLayout, PlayButton, SliderRow, Toggle, Waveform, set_role,
+)
 
-from .player import Player  # noqa: E402
-from .processing import PRESETS, Params, export_audio, load_audio, process  # noqa: E402
 
-WAVE_BUCKETS = 2000
+# --- background work -----------------------------------------------------------------------
+class Worker(QtCore.QThread):
+    """Runs fn(progress, cancelled) off the UI thread."""
 
+    progress = QtCore.Signal(float)
+    finished_ok = QtCore.Signal(object)
+    failed = QtCore.Signal(str)
 
-class RenderThread(QtCore.QThread):
-    """Runs the (possibly slow) effect chain off the UI thread."""
-
-    done = QtCore.Signal(object)  # emits processed audio (channels, samples)
-
-    def __init__(self, source: np.ndarray, samplerate: int, params: Params) -> None:
+    def __init__(self, fn) -> None:
         super().__init__()
-        self._source = source
-        self._sr = samplerate
-        self._params = params
+        self._fn = fn
+        self.cancel_requested = False
 
-    def run(self) -> None:  # noqa: D401
-        self.done.emit(process(self._source, self._sr, self._params))
+    def run(self) -> None:
+        try:
+            result = self._fn(self.progress.emit, lambda: self.cancel_requested)
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.failed.emit(str(exc) or exc.__class__.__name__)
+        else:
+            self.finished_ok.emit(result)
 
 
+def fmt_time(seconds: float) -> str:
+    s = int(max(0, seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+# --- song list -----------------------------------------------------------------------------
+META_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+
+
+class SongDelegate(QtWidgets.QStyledItemDelegate):
+    """Title on top, artist · length underneath in a quieter colour."""
+
+    def paint(self, painter, option, index) -> None:
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        title, meta = opt.text, index.data(META_ROLE) or ""
+        opt.text = ""
+        opt.widget.style().drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        r = opt.rect.adjusted(12, 8, -12, -8)
+        painter.save()
+        f = QtGui.QFont(opt.font)
+        painter.setFont(f)
+        painter.setPen(QtGui.QColor(TEXT))
+        fm = QtGui.QFontMetrics(f)
+        painter.drawText(r, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop,
+                         fm.elidedText(title, QtCore.Qt.TextElideMode.ElideRight, r.width()))
+        if f.pixelSize() > 0:                     # stylesheet sizes are in px
+            f.setPixelSize(round(f.pixelSize() * 0.88))
+        else:
+            f.setPointSizeF(f.pointSizeF() * 0.88)
+        painter.setFont(f)
+        painter.setPen(QtGui.QColor(MUTED))
+        painter.drawText(r, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignBottom,
+                         QtGui.QFontMetrics(f).elidedText(meta, QtCore.Qt.TextElideMode.ElideRight, r.width()))
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        return QtCore.QSize(200, QtGui.QFontMetrics(option.font).height() * 2 + 22)
+
+
+class LibraryDialog(QtWidgets.QDialog):
+    """Pick a song from ~/Music and ~/Downloads, or browse for any file."""
+
+    _cache: list[Song] | None = None
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Choose a song")
+        self.resize(520, 600)
+        self.chosen: str | None = None
+
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+        self.search = QtWidgets.QLineEdit()
+        self.search.setPlaceholderText("Search your music")
+        self.search.textChanged.connect(self._filter)
+        lay.addWidget(self.search)
+
+        self.list = QtWidgets.QListWidget()
+        self.list.setItemDelegate(SongDelegate(self.list))
+        self.list.itemActivated.connect(self._accept_item)
+        self.list.itemDoubleClicked.connect(self._accept_item)
+        self.message = set_role(QtWidgets.QLabel("Looking for music…"), "role", "muted")
+        self.message.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.message.setWordWrap(True)
+        self.stack = QtWidgets.QStackedWidget()
+        self.stack.addWidget(self.message)
+        self.stack.addWidget(self.list)
+        lay.addWidget(self.stack, 1)
+
+        row = QtWidgets.QHBoxLayout()
+        browse = QtWidgets.QPushButton("Browse files…")
+        browse.clicked.connect(self._browse)
+        row.addWidget(browse)
+        row.addStretch(1)
+        cancel = QtWidgets.QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+
+        if LibraryDialog._cache is not None:
+            self._show(LibraryDialog._cache)
+        self._worker = Worker(lambda progress, cancelled: scan_library())
+        self._worker.finished_ok.connect(self._on_scanned)
+        self._worker.start()
+
+    def _on_scanned(self, songs: list[Song]) -> None:
+        LibraryDialog._cache = songs
+        self._show(songs)
+
+    def _show(self, songs: list[Song]) -> None:
+        current = self.list.currentItem().data(QtCore.Qt.ItemDataRole.UserRole) if self.list.currentItem() else None
+        self.list.clear()
+        if not songs:
+            where = " and ".join(str(d).replace(str(Path.home()), "~") for d in SEARCH_DIRS)
+            self.message.setText(f"No songs found in {where}.\nUse “Browse files…” to pick one anywhere.")
+            self.stack.setCurrentWidget(self.message)
+            return
+        for s in songs:
+            meta = " · ".join(x for x in (s.artist, fmt_time(s.seconds) if s.seconds else None) if x)
+            item = QtWidgets.QListWidgetItem(s.title)
+            item.setData(QtCore.Qt.ItemDataRole.UserRole, s.path)
+            item.setData(META_ROLE, meta)
+            item.setToolTip(s.path)
+            self.list.addItem(item)
+            if s.path == current:
+                self.list.setCurrentItem(item)
+        self.search.setPlaceholderText(f"Search {len(songs)} songs")
+        self.stack.setCurrentWidget(self.list)
+        self._filter(self.search.text())
+
+    def _filter(self, text: str) -> None:
+        q = text.casefold().strip()
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            hay = f"{it.text()} {it.data(META_ROLE) or ''}".casefold()
+            it.setHidden(bool(q) and q not in hay)
+
+    def _accept_item(self, item: QtWidgets.QListWidgetItem) -> None:
+        self.chosen = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        self.accept()
+
+    def _browse(self) -> None:
+        exts = " ".join(f"*{e}" for e in sorted(AUDIO_EXTS))
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Open a song", str(SEARCH_DIRS[0]), f"Audio ({exts});;All files (*)"
+        )
+        if path:
+            self.chosen = path
+            self.accept()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        # Typing anywhere searches; arrows move through the list.
+        if e.key() in (QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Up) and self.search.hasFocus():
+            self.list.setFocus()
+            self.list.keyPressEvent(e)
+            return
+        if e.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            item = self.list.currentItem() or next(
+                (self.list.item(i) for i in range(self.list.count()) if not self.list.item(i).isHidden()), None
+            )
+            if item is not None and not item.isHidden():
+                self._accept_item(item)
+                return
+        super().keyPressEvent(e)
+
+
+# --- main window ---------------------------------------------------------------------------
 class MainWindow(QtWidgets.QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, open_path: str | None = None) -> None:
         super().__init__()
-        self.setWindowTitle("Slowed + Reverb + Bass Boost — free edition")
-        self.resize(920, 620)
+        self.setWindowTitle("Slowverb")
+        self.setStyleSheet(STYLE)
+        self.setAcceptDrops(True)
+        self.resize(600, 800)
+        self.setMinimumWidth(460)
 
         self.player = Player()
-        self._source: np.ndarray | None = None   # original audio (channels, samples)
-        self._processed: np.ndarray | None = None
+        self.params = Params()
+        self._audio: np.ndarray | None = None
         self._sr = 44100
-        self._filename = ""
+        self._title = ""
+        self._loader: Worker | None = None
+        self._exporter: Worker | None = None
 
-        self._rendering = False
-        self._render_again = False
-        self._thread: RenderThread | None = None
+        self._build()
+        self._sync_controls()
+        self._set_song_state("empty")
 
-        self._build_ui()
-
-        # Playhead ticker
         self._ticker = QtCore.QTimer(self)
-        self._ticker.setInterval(30)
-        self._ticker.timeout.connect(self._update_playhead)
+        self._ticker.setInterval(33)
+        self._ticker.timeout.connect(self._tick)
         self._ticker.start()
 
-    # --- UI construction -----------------------------------------------------
-    def _build_ui(self) -> None:
-        central = QtWidgets.QWidget()
-        self.setCentralWidget(central)
-        root = QtWidgets.QVBoxLayout(central)
+        for keys, fn in (
+            ("Space", self._toggle_play),
+            ("Ctrl+O", self._choose_song),
+            ("Ctrl+S", self._save),
+            ("Left", lambda: self._nudge(-5)),
+            ("Right", lambda: self._nudge(5)),
+        ):
+            QtGui.QShortcut(QtGui.QKeySequence(keys), self, fn)
 
-        # File bar
-        bar = QtWidgets.QHBoxLayout()
-        add_btn = QtWidgets.QPushButton("Add file")
-        add_btn.clicked.connect(self._open_file)
-        clear_btn = QtWidgets.QPushButton("Clear")
-        clear_btn.clicked.connect(self._clear)
-        self.export_btn = QtWidgets.QPushButton("Export…")
-        self.export_btn.clicked.connect(self._export)
-        self.export_btn.setEnabled(False)
-        bar.addWidget(add_btn)
-        bar.addWidget(clear_btn)
-        bar.addStretch(1)
-        bar.addWidget(self.export_btn)
-        root.addLayout(bar)
+        if open_path:
+            QtCore.QTimer.singleShot(0, lambda: self._open(open_path))
 
-        self.title_label = QtWidgets.QLabel("No file loaded")
-        self.title_label.setStyleSheet("font-weight: bold;")
-        root.addWidget(self.title_label)
+    # --- layout ----------------------------------------------------------------------------
+    def _build(self) -> None:
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page = QtWidgets.QWidget(objectName="page")
+        scroll.setWidget(page)
+        self.setCentralWidget(scroll)
+        root = QtWidgets.QVBoxLayout(page)
+        root.setContentsMargins(24, 24, 24, 24)
+        root.setSpacing(0)
 
-        # Waveform
-        self.plot = pg.PlotWidget()
-        self.plot.setMenuEnabled(False)
-        self.plot.hideAxis("left")
-        self.plot.hideAxis("bottom")
-        self.plot.setYRange(-1.05, 1.05, padding=0)
-        self.plot.setMouseEnabled(x=False, y=False)
-        self._wave_curve = self.plot.plot([], [], fillLevel=0, brush=(150, 90, 200, 180))
-        self._playhead = pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen((240, 240, 240), width=2))
-        self.plot.addItem(self._playhead)
-        self.plot.scene().sigMouseClicked.connect(self._seek_from_click)
-        root.addWidget(self.plot, stretch=1)
+        # Song card
+        card = QtWidgets.QFrame(objectName="card")
+        cl = QtWidgets.QVBoxLayout(card)
+        cl.setContentsMargins(22, 20, 22, 20)
+        cl.setSpacing(6)
+        self.song_stack = QtWidgets.QStackedWidget()
+        cl.addWidget(self.song_stack)
 
-        # Time row
-        time_row = QtWidgets.QHBoxLayout()
-        self.pos_label = QtWidgets.QLabel("0:00")
-        self.dur_label = QtWidgets.QLabel("0:00")
-        time_row.addWidget(self.pos_label)
-        time_row.addStretch(1)
-        time_row.addWidget(self.dur_label)
-        root.addLayout(time_row)
+        # - empty state
+        empty = QtWidgets.QWidget()
+        el = QtWidgets.QVBoxLayout(empty)
+        el.setContentsMargins(0, 18, 0, 18)
+        el.setSpacing(10)
+        t = set_role(QtWidgets.QLabel("Pick a song to slow down"), "role", "title")
+        t.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        hint = set_role(QtWidgets.QLabel("From your Music folder, or drop an audio file here."), "role", "muted")
+        hint.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.empty_error = set_role(QtWidgets.QLabel(), "role", "error")
+        self.empty_error.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.empty_error.setWordWrap(True)
+        self.empty_error.hide()
+        choose = set_role(QtWidgets.QPushButton("Choose a song"), "kind", "primary")
+        choose.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        choose.clicked.connect(self._choose_song)
+        choose.setMinimumWidth(220)
+        el.addWidget(t)
+        el.addWidget(hint)
+        el.addSpacing(8)
+        el.addWidget(choose, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(self.empty_error)
+        self.song_stack.addWidget(empty)
 
-        # Presets
-        preset_row = QtWidgets.QHBoxLayout()
-        preset_row.addWidget(QtWidgets.QLabel("Presets:"))
-        for name in PRESETS:
-            b = QtWidgets.QPushButton(name)
-            b.clicked.connect(lambda _=False, n=name: self._apply_preset(n))
-            preset_row.addWidget(b)
-        preset_row.addStretch(1)
-        root.addLayout(preset_row)
-
-        # Character effects (stackable toggles)
-        fx_row = QtWidgets.QHBoxLayout()
-        fx_row.addWidget(QtWidgets.QLabel("Effects:"))
-        self.fx_underwater = self._add_fx_toggle(fx_row, "Underwater")
-        self.fx_telephone = self._add_fx_toggle(fx_row, "Telephone")
-        self.fx_8d = self._add_fx_toggle(fx_row, "8D Audio")
-        fx_row.addStretch(1)
-        root.addLayout(fx_row)
-
-        # Sliders
-        grid = QtWidgets.QGridLayout()
-        self.speed = self._add_slider(grid, 0, "Speed", 50, 200, 100, self._fmt_speed)
-        self.reverb = self._add_slider(grid, 1, "Reverb", 0, 100, 0, lambda v: f"{v}%")
-        self.pitch = self._add_slider(grid, 2, "Pitch", -12, 12, 0, lambda v: f"{v:+d} st")
-        self.bass = self._add_slider(grid, 3, "Bass boost", 0, 100, 0, lambda v: f"{v}%")
-        root.addLayout(grid)
-
-        # Transport
-        transport = QtWidgets.QHBoxLayout()
-        self.play_btn = QtWidgets.QPushButton("▶  Play")
-        self.play_btn.setEnabled(False)
+        # - loaded state
+        loaded = QtWidgets.QWidget()
+        ll = QtWidgets.QVBoxLayout(loaded)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(4)
+        top = QtWidgets.QHBoxLayout()
+        self.title_label = set_role(QtWidgets.QLabel(), "role", "title")
+        self.title_label.setWordWrap(True)
+        change = set_role(QtWidgets.QPushButton("Change song"), "kind", "link")
+        change.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        change.clicked.connect(self._choose_song)
+        top.addWidget(self.title_label, 1)
+        top.addWidget(change, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        ll.addLayout(top)
+        self.subtitle = set_role(QtWidgets.QLabel(), "role", "muted")
+        ll.addWidget(self.subtitle)
+        ll.addSpacing(14)
+        self.wave = Waveform()
+        self.wave.seek.connect(self.player.seek)
+        ll.addWidget(self.wave)
+        times = QtWidgets.QHBoxLayout()
+        self.pos_label = set_role(QtWidgets.QLabel("0:00"), "role", "muted")
+        self.dur_label = set_role(QtWidgets.QLabel("0:00"), "role", "muted")
+        times.addWidget(self.pos_label)
+        times.addStretch(1)
+        times.addWidget(self.dur_label)
+        ll.addLayout(times)
+        self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self._toggle_play)
-        self.status_label = QtWidgets.QLabel("Load an audio file to begin.")
-        transport.addWidget(self.play_btn)
-        transport.addWidget(self.status_label)
-        transport.addStretch(1)
-        root.addLayout(transport)
+        ll.addWidget(self.play_btn, 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        self.song_stack.addWidget(loaded)
 
-    def _add_slider(self, grid, row, label, lo, hi, val, fmt):
-        name = QtWidgets.QLabel(label)
-        slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        slider.setRange(lo, hi)
-        slider.setValue(val)
-        value = QtWidgets.QLabel(fmt(val))
-        value.setMinimumWidth(60)
-        slider.valueChanged.connect(lambda v: value.setText(fmt(v)))
-        slider.sliderReleased.connect(self._request_render)
-        grid.addWidget(name, row, 0)
-        grid.addWidget(slider, row, 1)
-        grid.addWidget(value, row, 2)
-        return slider
+        # - loading state
+        loading = QtWidgets.QWidget()
+        ld = QtWidgets.QVBoxLayout(loading)
+        ld.setContentsMargins(0, 40, 0, 40)
+        self.loading_label = set_role(QtWidgets.QLabel("Opening…"), "role", "muted")
+        self.loading_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        ld.addWidget(self.loading_label)
+        self.song_stack.addWidget(loading)
+        self._pages = {"empty": empty, "loaded": loaded, "loading": loading}
 
-    def _add_fx_toggle(self, row, label):
-        btn = QtWidgets.QPushButton(label)
-        btn.setCheckable(True)
-        btn.toggled.connect(self._request_render)
-        row.addWidget(btn)
-        return btn
+        root.addWidget(card)
+        root.addSpacing(28)
 
-    @staticmethod
-    def _fmt_speed(v: int) -> str:
-        return f"{v / 100:.2f}x"
+        # Controls (dimmed until a song is loaded)
+        self.controls = QtWidgets.QWidget()
+        ctl = QtWidgets.QVBoxLayout(self.controls)
+        ctl.setContentsMargins(4, 0, 4, 0)
+        ctl.setSpacing(10)
 
-    # --- actions -------------------------------------------------------------
-    def _open_file(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open audio", "", "Audio (*.mp3 *.wav *.flac *.ogg *.m4a);;All files (*)"
-        )
-        if not path:
+        ctl.addWidget(set_role(QtWidgets.QLabel("SOUND"), "role", "section"))
+        chips = QtWidgets.QWidget()
+        flow = FlowLayout(chips)
+        self.preset_buttons: dict[str, QtWidgets.QPushButton] = {}
+        for name in ["Original", *PRESETS]:
+            b = set_role(QtWidgets.QPushButton(name), "kind", "chip")
+            b.setCheckable(True)
+            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, n=name: self._apply_preset(n))
+            flow.addWidget(b)
+            self.preset_buttons[name] = b
+        ctl.addWidget(chips)
+        ctl.addSpacing(12)
+
+        self.speed = SliderRow("Speed", 0.5, 2.0, 0.01, lambda v: f"{v:.2f}×")
+        self.speed.changed.connect(lambda v: self._set(speed=round(v, 2)))
+        self.reverb = SliderRow("Reverb", 0.0, 1.0, 0.01, lambda v: f"{v * 100:.0f}%")
+        self.reverb.changed.connect(lambda v: self._set(reverb=round(v, 2)))
+        self.bass = SliderRow("Bass", 0.0, 1.0, 0.01, lambda v: f"+{v * 15:.1f} dB" if v else "Off")
+        self.bass.changed.connect(lambda v: self._set(bass=round(v, 2)))
+        for row in (self.speed, self.reverb, self.bass):
+            ctl.addWidget(row)
+
+        # More (on tap)
+        self.more_btn = QtWidgets.QToolButton()
+        self.more_btn.setText("More: pitch and effects")
+        self.more_btn.setCheckable(True)
+        self.more_btn.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+        self.more_btn.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.more_btn.toggled.connect(self._toggle_more)
+        ctl.addSpacing(4)
+        ctl.addWidget(self.more_btn)
+
+        self.more = QtWidgets.QWidget()
+        ml = QtWidgets.QVBoxLayout(self.more)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(10)
+        self.keep_pitch = Toggle("Keep original pitch")
+        self.keep_pitch.toggled.connect(lambda on: self._set(keep_pitch=on))
+        ml.addWidget(self.keep_pitch)
+        kp_hint = set_role(QtWidgets.QLabel(
+            "Turn off for a vinyl-style slowdown: deeper and smoother, like a record played slow."
+        ), "role", "muted")
+        kp_hint.setWordWrap(True)
+        kp_hint.setContentsMargins(50, 0, 0, 4)
+        ml.addWidget(kp_hint)
+        self.pitch = SliderRow("Pitch", -12, 12, 1, lambda v: f"{v:+.0f} st" if v else "0")
+        self.pitch.changed.connect(lambda v: self._set(pitch=float(v)))
+        ml.addWidget(self.pitch)
+        fx = QtWidgets.QWidget()
+        fl = FlowLayout(fx)
+        self.fx_buttons: dict[str, QtWidgets.QPushButton] = {}
+        for key, label in (("underwater", "Underwater"), ("telephone", "Telephone"), ("eightd", "8D Audio")):
+            b = set_role(QtWidgets.QPushButton(label), "kind", "chip")
+            b.setCheckable(True)
+            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            b.toggled.connect(lambda on, k=key: self._set(**{k: on}))
+            fl.addWidget(b)
+            self.fx_buttons[key] = b
+        ml.addWidget(fx)
+        self.more.hide()
+        ctl.addWidget(self.more)
+
+        root.addWidget(self.controls)
+        root.addStretch(1)
+        root.addSpacing(24)
+
+        # Save
+        self.save_stack = QtWidgets.QStackedWidget()
+        self.save_btn = set_role(QtWidgets.QPushButton("Save to Music"), "kind", "primary")
+        self.save_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(self._save)
+        self.save_stack.addWidget(self.save_btn)
+
+        running = QtWidgets.QWidget()
+        rl = QtWidgets.QVBoxLayout(running)
+        rl.setContentsMargins(0, 4, 0, 4)
+        rrow = QtWidgets.QHBoxLayout()
+        self.save_label = QtWidgets.QLabel("Saving…")
+        cancel = set_role(QtWidgets.QPushButton("Cancel"), "kind", "link")
+        cancel.clicked.connect(self._cancel_save)
+        rrow.addWidget(self.save_label, 1)
+        rrow.addWidget(cancel)
+        rl.addLayout(rrow)
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1000)
+        rl.addWidget(self.progress)
+        self.save_stack.addWidget(running)
+
+        done = QtWidgets.QWidget()
+        dl = QtWidgets.QVBoxLayout(done)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(2)
+        self.done_label = QtWidgets.QLabel()
+        self.done_label.setWordWrap(True)
+        self.done_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        dl.addWidget(self.done_label)
+        drow = QtWidgets.QHBoxLayout()
+        drow.setSpacing(16)
+        for text, fn in (("Show in folder", self._show_saved), ("Save again", self._save)):
+            b = set_role(QtWidgets.QPushButton(text), "kind", "link")
+            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(fn)
+            drow.addWidget(b)
+        drow.addStretch(1)
+        dl.addLayout(drow)
+        self.save_stack.addWidget(done)
+        self._saved_path: Path | None = None
+        root.addWidget(self.save_stack)
+
+    def _toggle_more(self, on: bool) -> None:
+        self.more.setVisible(on)
+        self.more_btn.setArrowType(QtCore.Qt.ArrowType.DownArrow if on else QtCore.Qt.ArrowType.RightArrow)
+
+    # --- song state ------------------------------------------------------------------------
+    def _set_song_state(self, state: str) -> None:
+        self.song_stack.setCurrentWidget(self._pages[state])
+        has_song = state == "loaded" or self._audio is not None
+        self.controls.setVisible(has_song)       # first launch: one clear starting action
+        self.save_stack.setVisible(has_song)
+        if self.save_stack.currentIndex() == 0:
+            self.save_btn.setEnabled(has_song)
+
+    def _choose_song(self) -> None:
+        dlg = LibraryDialog(self)
+        dlg.setStyleSheet(STYLE)
+        if dlg.exec() and dlg.chosen:
+            self._open(dlg.chosen)
+
+    def _open(self, path: str) -> None:
+        if self._loader is not None and self._loader.isRunning():
             return
-        try:
-            self._source, self._sr = load_audio(path)
-        except Exception as exc:  # noqa: BLE001
-            QtWidgets.QMessageBox.critical(self, "Could not open file", str(exc))
-            return
-        self._filename = os.path.basename(path)
-        self.title_label.setText(self._filename)
-        self.play_btn.setEnabled(True)
-        self.export_btn.setEnabled(True)
-        self._request_render()
-
-    def _clear(self) -> None:
         self.player.pause()
-        self._source = self._processed = None
-        self._filename = ""
-        self.title_label.setText("No file loaded")
-        self._wave_curve.setData([], [])
-        for btn in (self.fx_underwater, self.fx_telephone, self.fx_8d):
-            btn.blockSignals(True)
-            btn.setChecked(False)
-            btn.blockSignals(False)
-        self.play_btn.setEnabled(False)
-        self.export_btn.setEnabled(False)
-        self.status_label.setText("Load an audio file to begin.")
+        self.loading_label.setText(f"Opening {os.path.basename(path)}…")
+        prev_state = "loaded" if self._audio is not None else "empty"
+        self._set_song_state("loading")
+        self._loader = Worker(lambda progress, cancelled: (path, *load_audio(path), _read_tags(path)))
+        self._loader.finished_ok.connect(self._on_loaded)
+        self._loader.failed.connect(lambda msg: self._on_load_failed(path, msg, prev_state))
+        self._loader.start()
+
+    def _on_loaded(self, result) -> None:
+        path, audio, sr, (title, artist) = result
+        self._audio, self._sr = audio, sr
+        self._title = title
+        self.title_label.setText(title)
+        self.subtitle.setText(artist or os.path.basename(path))
+        self.subtitle.setToolTip(path)
+        self.player.set_params(self.params)
+        self.player.load(audio, sr)
+        self.wave.set_audio(audio)
+        self.save_stack.setCurrentIndex(0)
+        self.empty_error.hide()
+        self._set_song_state("loaded")
+        self._tick()
+        self.player.play()
+
+    def _on_load_failed(self, path: str, msg: str, prev_state: str) -> None:
+        self._set_song_state(prev_state)
+        text = f"Couldn't open {os.path.basename(path)}. It may not be an audio file.\n({msg})"
+        if prev_state == "empty":
+            self.empty_error.setText(text)
+            self.empty_error.show()
+        else:
+            QtWidgets.QMessageBox.warning(self, "Couldn't open that file", text)
+
+    # --- params ----------------------------------------------------------------------------
+    def _set(self, **changes) -> None:
+        self.params = replace(self.params, **changes)
+        self.player.set_params(self.params)
+        self._sync_controls()
 
     def _apply_preset(self, name: str) -> None:
-        p = PRESETS[name]
-        self.speed.setValue(int(round(p.speed * 100)))
-        self.reverb.setValue(int(round(p.reverb * 100)))
-        self.pitch.setValue(int(round(p.pitch)))
-        self.bass.setValue(int(round(p.bass / 15.0 * 100)))
-        # Sync effect toggles without each one firing its own render.
-        for btn, val in (
-            (self.fx_underwater, p.underwater),
-            (self.fx_telephone, p.telephone),
-            (self.fx_8d, p.eightd),
-        ):
-            btn.blockSignals(True)
-            btn.setChecked(val)
-            btn.blockSignals(False)
-        self._request_render()
+        base = Params() if name == "Original" else PRESETS[name]
+        self.params = replace(base, keep_pitch=self.params.keep_pitch)
+        self.player.set_params(self.params)
+        self._sync_controls()
 
-    def _current_params(self) -> Params:
-        return Params(
-            speed=self.speed.value() / 100.0,
-            pitch=float(self.pitch.value()),
-            reverb=self.reverb.value() / 100.0,
-            bass=self.bass.value() / 100.0 * 15.0,
-            underwater=self.fx_underwater.isChecked(),
-            telephone=self.fx_telephone.isChecked(),
-            eightd=self.fx_8d.isChecked(),
-        )
+    def _sync_controls(self) -> None:
+        p = self.params
+        self.speed.set_value(p.speed)
+        self.reverb.set_value(p.reverb)
+        self.bass.set_value(p.bass)
+        self.pitch.set_value(p.pitch)
+        for w, v in ((self.keep_pitch, p.keep_pitch), *(
+            (self.fx_buttons[k], getattr(p, k)) for k in self.fx_buttons
+        )):
+            w.blockSignals(True)
+            w.setChecked(v)
+            w.blockSignals(False)
+        for name, b in self.preset_buttons.items():
+            b.setChecked(p.same_sound(Params() if name == "Original" else PRESETS[name]))
+        # Open "More" if something in it is in use, so nothing active is hidden.
+        if (p.pitch or not p.keep_pitch or p.underwater or p.telephone or p.eightd) and not self.more_btn.isChecked():
+            self.more_btn.setChecked(True)
+        if self.save_stack.currentIndex() == 2:      # settings changed since the last save
+            self.save_stack.setCurrentIndex(0)
 
+    # --- transport -------------------------------------------------------------------------
     def _toggle_play(self) -> None:
-        if self.player.is_playing:
-            self.player.pause()
-            self.play_btn.setText("▶  Play")
-        else:
-            self.player.play()
-            self.play_btn.setText("⏸  Pause")
+        if self._audio is not None:
+            self.player.toggle()
+            self._tick()
 
-    def _export(self) -> None:
-        if self._processed is None:
+    def _nudge(self, seconds: float) -> None:
+        if self._audio is None:
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Export audio", "remix.wav", "WAV (*.wav);;MP3 (*.mp3);;FLAC (*.flac)"
-        )
-        if not path:
-            return
-        try:
-            export_audio(self._processed, self._sr, path)
-        except Exception as exc:  # noqa: BLE001
-            QtWidgets.QMessageBox.critical(self, "Export failed", str(exc))
-            return
-        self.status_label.setText(f"Exported → {os.path.basename(path)}")
+        total = self.player.source_seconds
+        src = self.player.position_seconds + seconds * self.params.speed
+        self.player.seek(src / total if total else 0)
 
-    # --- rendering pipeline --------------------------------------------------
-    def _request_render(self) -> None:
-        if self._source is None:
+    def _tick(self) -> None:
+        if self._audio is None:
             return
-        self.status_label.setText("Processing…")
-        if self._rendering:
-            self._render_again = True
+        speed = self.params.speed
+        self.play_btn.set_playing(self.player.is_playing)
+        self.wave.set_fraction(self.player.fraction)
+        self.pos_label.setText(fmt_time(self.player.position_seconds / speed))
+        self.dur_label.setText(fmt_time(self.player.source_seconds / speed))
+
+    # --- saving ----------------------------------------------------------------------------
+    def _save(self) -> None:
+        if self._audio is None or (self._exporter is not None and self._exporter.isRunning()):
             return
-        self._start_render()
+        audio, sr, params = self._audio, self._sr, self.params
+        path = unique_path(EXPORT_DIR, export_name(self._title, params))
 
-    def _start_render(self) -> None:
-        self._rendering = True
-        self._render_again = False
-        self._thread = RenderThread(self._source, self._sr, self._current_params())
-        self._thread.done.connect(self._on_rendered)
-        self._thread.start()
+        def job(progress, cancelled):
+            out = render(audio, sr, params, lambda f: progress(f * 0.9), cancelled)
+            if out is None:
+                return None
+            progress(0.92)
+            save_mp3(out, sr, path)
+            return path
 
-    def _on_rendered(self, processed: np.ndarray) -> None:
-        self._rendering = False
-        self._processed = processed
-        self.player.set_audio(processed, self._sr)
-        self._draw_waveform(processed)
-        self.dur_label.setText(self._fmt_time(self.player.duration))
-        self.status_label.setText("Ready")
-        if self._render_again:
-            self._start_render()
+        self.save_label.setText(f"Saving {path.name}…")
+        self.progress.setValue(0)
+        self.save_stack.setCurrentIndex(1)
+        self._exporter = Worker(job)
+        self._exporter.progress.connect(lambda f: self.progress.setValue(int(f * 1000)))
+        self._exporter.finished_ok.connect(self._on_saved)
+        self._exporter.failed.connect(self._on_save_failed)
+        self._exporter.start()
 
-    # --- waveform + playhead -------------------------------------------------
-    def _draw_waveform(self, audio_ch_first: np.ndarray) -> None:
-        mono = audio_ch_first.mean(axis=0)
-        n = len(mono)
-        if n == 0:
-            self._wave_curve.setData([], [])
+    def _cancel_save(self) -> None:
+        if self._exporter is not None:
+            self._exporter.cancel_requested = True
+        self.save_stack.setCurrentIndex(0)
+
+    def _on_saved(self, path: Path | None) -> None:
+        if path is None:           # cancelled
+            self.save_stack.setCurrentIndex(0)
             return
-        bucket = max(1, n // WAVE_BUCKETS)
-        usable = (n // bucket) * bucket
-        peaks = np.abs(mono[:usable]).reshape(-1, bucket).max(axis=1)
-        peaks = peaks / (peaks.max() or 1.0)
-        x = np.arange(len(peaks))
-        self._wave_curve.setData(x, peaks)
-        self.plot.setXRange(0, len(peaks), padding=0)
-        self._wave_span = len(peaks)
+        self._saved_path = path
+        folder = str(path.parent).replace(str(Path.home()), "~")
+        self.done_label.setText(f"Saved to {folder}\n{path.name}")
+        self.save_stack.setCurrentIndex(2)
 
-    def _update_playhead(self) -> None:
-        if self._processed is None:
+    def _on_save_failed(self, msg: str) -> None:
+        self.save_stack.setCurrentIndex(0)
+        QtWidgets.QMessageBox.warning(self, "Couldn't save", f"Saving failed: {msg}")
+
+    def _show_saved(self) -> None:
+        if self._saved_path is None:
             return
-        span = getattr(self, "_wave_span", WAVE_BUCKETS)
-        self._playhead.setPos(self.player.fraction * span)
-        self.pos_label.setText(self._fmt_time(self.player.position))
-        if not self.player.is_playing:
-            self.play_btn.setText("▶  Play")
+        # Ask the file manager to highlight the file; fall back to opening the folder.
+        bus = QtCore.QProcess()
+        ok = bus.startDetached("dbus-send", [
+            "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",
+            "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+            f"array:string:{QtCore.QUrl.fromLocalFile(str(self._saved_path)).toString()}", "string:",
+        ])
+        if not ok:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._saved_path.parent)))
 
-    def _seek_from_click(self, event) -> None:
-        if self._processed is None:
-            return
-        vb = self.plot.getViewBox()
-        point = vb.mapSceneToView(event.scenePos())
-        span = getattr(self, "_wave_span", WAVE_BUCKETS)
-        self.player.seek_fraction(point.x() / span)
+    # --- drag & drop -----------------------------------------------------------------------
+    def dragEnterEvent(self, e) -> None:  # noqa: N802
+        if any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
 
-    @staticmethod
-    def _fmt_time(seconds: float) -> str:
-        seconds = int(seconds)
-        return f"{seconds // 60}:{seconds % 60:02d}"
+    def dropEvent(self, e) -> None:  # noqa: N802
+        for u in e.mimeData().urls():
+            if u.isLocalFile():
+                self._open(u.toLocalFile())
+                break
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if self._exporter is not None and self._exporter.isRunning():
+            self._exporter.cancel_requested = True
+            self._exporter.wait(3000)
         self.player.close()
         super().closeEvent(event)
+
+
+def _read_tags(path: str) -> tuple[str, str | None]:
+    title = artist = None
+    try:
+        from mutagen import File as TagFile
+
+        tags = TagFile(path, easy=True)
+        if tags is not None:
+            title = (tags.get("title") or [None])[0]
+            artist = (tags.get("artist") or [None])[0]
+    except Exception:  # noqa: BLE001
+        pass
+    title = (title or "").strip() or Path(path).stem.strip() or "Untitled"
+    return title, (artist or "").strip() or None

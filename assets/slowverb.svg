@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#1b1035"/>
+      <stop offset="0.55" stop-color="#5a2687"/>
+      <stop offset="1" stop-color="#e2589b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd9f0" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffd9f0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff6fb"/>
+      <stop offset="1" stop-color="#f6c6e4"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#sky)"/>
+  <circle cx="328" cy="176" r="104" fill="url(#glow)"/>
+  <circle cx="328" cy="176" r="58" fill="url(#moon)"/>
+  <!-- one slow wave and its fading reverb echoes -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M100 374 C 150 314, 206 314, 256 374 S 362 434, 412 374" stroke-opacity="0.18" stroke-width="18"/>
+    <path d="M100 342 C 150 282, 206 282, 256 342 S 362 402, 412 342" stroke-opacity="0.38" stroke-width="22"/>
+    <path d="M100 310 C 150 250, 206 250, 256 310 S 362 370, 412 310" stroke-width="26"/>
+  </g>
+</svg>

@@ -1,0 +1,147 @@
+"""Engine tests: effect chain, speed and pitch, moments, export.
+
+Run:  .venv/bin/python -m unittest discover -s tests
+"""
+
+from __future__ import annotations
+
+import math
+import unittest
+
+import numpy as np
+
+from src.audio_io import EXPORT_PEAK, export_name, render
+from src.dsp import CEILING, FxChain, Params
+from src.stream import Reader
+
+SR = 44100
+
+
+def run_fx(p: Params, x: np.ndarray, block: int = 1024) -> np.ndarray:
+    """Through the chain in blocks, with the limiter's lookahead delay removed."""
+    fx = FxChain(SR, p)
+    out = np.concatenate([fx.process(x[:, i:i + block]) for i in range(0, x.shape[1], block)], axis=1)
+    return out[:, fx.latency:]
+
+
+def sine(freq: float, amp: float, seconds: float) -> np.ndarray:
+    t = np.arange(int(SR * seconds)) / SR
+    s = (amp * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+    return np.stack([s, s])
+
+
+def rms(x: np.ndarray, skip: float = 0.3) -> float:
+    return float(np.sqrt(np.mean(x[0, int(SR * skip):] ** 2)))
+
+
+def pull_all(r: Reader, block: int = 1024) -> np.ndarray:
+    out = []
+    while not r.done:
+        out.append(r.pull(block))
+    y = np.concatenate(out, axis=1)
+    nz = np.nonzero(np.abs(y).max(axis=0) > 1e-4)[0]
+    return y[:, : nz[-1] + 1]
+
+
+def dominant_hz(x: np.ndarray) -> float:
+    seg = x[0, SR // 2: SR // 2 + SR]
+    spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+    return float(np.argmax(spec) * SR / len(seg))
+
+
+class FxChainTest(unittest.TestCase):
+    def test_defaults_are_transparent(self):
+        x = sine(440, 0.5, 1.0)
+        y = run_fx(Params(), x)
+        self.assertLess(np.abs(y - x[:, : y.shape[1]]).max(), 1e-4)
+
+    def test_bass_boost_raises_lows_relative_to_highs(self):
+        def tilt(p):
+            return rms(run_fx(p, sine(60, 0.3, 1.5))) / rms(run_fx(p, sine(5000, 0.3, 1.5)))
+
+        db = 20 * math.log10(tilt(Params(bass=1)) / tilt(Params()))
+        self.assertGreater(db, 12)
+
+    def test_max_bass_on_full_scale_bass_is_not_distorted(self):
+        # The bug heard on Bluetooth: a loud master + big bass boost got chopped by the limiter.
+        # The chain is linear apart from the limiter, so compare with a -24 dB run scaled up.
+        loud = sine(60, 0.99, 1.5)
+        p = Params(bass=1, reverb=0.35)
+        real = run_fx(p, loud)
+        ref = run_fx(p, loud / 16) * 16
+        s = int(SR * 0.3)
+        sdr = 10 * math.log10(np.sum(ref[:, s:] ** 2) / np.sum((real[:, s:] - ref[:, s:]) ** 2))
+        self.assertGreater(sdr, 30)
+
+    def test_underwater_cuts_highs(self):
+        x = sine(5000, 0.5, 1.0)
+        self.assertLess(rms(run_fx(Params(underwater=True), x)) / rms(run_fx(Params(), x)), 0.05)
+
+    def test_reverb_leaves_a_tail(self):
+        x = np.zeros((2, SR), np.float32)
+        x[:, :2205] = 0.6
+        self.assertGreater(rms(run_fx(Params(reverb=1), x)), 3e-4)
+
+    def test_everything_maxed_stays_bounded_and_alive(self):
+        rng = np.random.default_rng(1)
+        x = rng.uniform(-0.92, 0.92, (2, SR * 2)).astype(np.float32)
+        p = Params(reverb=1, bass=1, underwater=True, telephone=True, eightd=True)
+        y = run_fx(p, x)
+        self.assertLessEqual(np.abs(y).max(), CEILING + 1e-5)
+        self.assertGreater(rms(y), 3e-3)
+        self.assertTrue(np.isfinite(y).all())
+
+
+class ReaderTest(unittest.TestCase):
+    def test_identity_is_bit_exact(self):
+        x = sine(440, 0.5, 1.0)
+        y = pull_all(Reader(x, SR, Params()))
+        np.testing.assert_array_equal(y, x[:, : y.shape[1]])
+        self.assertEqual(y.shape[1], x.shape[1])
+
+    def test_slowed_keeps_pitch_and_gets_longer(self):
+        x = sine(440, 0.5, 3.0)
+        y = pull_all(Reader(x, SR, Params(speed=0.8)))
+        self.assertAlmostEqual(y.shape[1] / x.shape[1], 1 / 0.8, delta=0.02)
+        self.assertAlmostEqual(dominant_hz(y), 440, delta=3)
+
+    def test_tape_mode_lowers_pitch_with_speed(self):
+        x = sine(440, 0.5, 3.0)
+        y = pull_all(Reader(x, SR, Params(speed=0.8, keep_pitch=False)))
+        self.assertAlmostEqual(y.shape[1] / x.shape[1], 1 / 0.8, delta=0.01)
+        self.assertAlmostEqual(dominant_hz(y), 352, delta=3)
+
+    def test_tape_resampler_is_clean(self):
+        # A pure tone read at 0.85x must stay a pure tone: everything else is resampler noise.
+        x = sine(1000, 0.5, 2.0)
+        y = pull_all(Reader(x, SR, Params(speed=0.85, keep_pitch=False)))[:, SR // 4: -SR // 4]
+        t = np.arange(y.shape[1]) / SR
+        basis = np.stack([np.sin(2 * np.pi * 850 * t), np.cos(2 * np.pi * 850 * t)], axis=1)
+        coef, *_ = np.linalg.lstsq(basis, y[0], rcond=None)
+        resid = y[0] - basis @ coef
+        snr = 10 * math.log10(np.sum(y[0] ** 2) / np.sum(resid ** 2))
+        self.assertGreater(snr, 70)
+
+    def test_position_tracks_source(self):
+        x = sine(440, 0.5, 2.0)
+        r = Reader(x, SR, Params(speed=0.5), start=SR)
+        for _ in range(43):                       # ~1 s of output = ~0.5 s of source
+            r.pull(1024)
+        self.assertAlmostEqual(r.position / SR, 1.5, delta=0.05)
+
+
+class ExportTest(unittest.TestCase):
+    def test_render_is_loud_but_never_clips(self):
+        x = sine(80, 0.99, 2.0)
+        y = render(x, SR, Params(speed=0.85, reverb=0.4, bass=0.5))
+        self.assertAlmostEqual(float(np.abs(y).max()), EXPORT_PEAK, places=4)
+        self.assertGreater(y.shape[1], x.shape[1] / 0.85)   # slower + reverb tail
+
+    def test_export_name(self):
+        name = export_name('  Mr. Brightside / live  ', Params(speed=0.85, reverb=0.4, bass=0.3))
+        self.assertEqual(name, "Mr. Brightside _ live (0.85x reverb bass).mp3")
+        self.assertEqual(export_name("", Params()), "audio (remix).mp3")
+
+
+if __name__ == "__main__":
+    unittest.main()

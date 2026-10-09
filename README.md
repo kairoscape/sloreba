@@ -1,79 +1,71 @@
-# Slowed + Reverb + Bass Boost Maker
+# Slowverb
 
-A free, local, open-source Linux audio editor for making **slowed + reverb**,
-**nightcore**, and **bass-boosted** remixes — built
-with Python + Qt. Load a track, drag the sliders, hear the change, export the result.
+Make **slowed + reverb**, **bass boosted**, **nightcore** and **8D** versions of your songs on
+Linux. Pick a song, find the sound by ear while it plays, and save it to `~/Music/Slowverb`.
 
-## Features
-
-- 🎚 **Speed / slowed** (0.5×–2×) with true time-stretch (pitch preserved)
-- 🌊 **Reverb** (wet amount 0–100%)
-- 🎵 **Pitch shift** (±12 semitones, independent of speed)
-- 🔊 **Bass boost** (low-shelf, 0–100%)
-- ⭐ **Presets**: *Slowed + Reverb*, *Nightcore*
-- 🎭 **Character effects** (stackable toggles): *Underwater* (low-pass), *Telephone*
-  (band-pass + grit), *8D Audio* (rotating auto-pan)
-- 📈 **Waveform** with click-to-seek and a moving playhead
-- ▶️ **Preview** — re-renders when you release a slider (see *Live preview* below)
-- 💾 **Export** to WAV / MP3 / FLAC
-
-## Stack
-
-| Concern | Library |
-|---|---|
-| GUI | [PySide6](https://doc.qt.io/qtforpython/) (Qt) |
-| Effects (reverb, filters, time-stretch, pitch) | [`pedalboard`](https://github.com/spotify/pedalboard) |
-| Real-time playback | [`sounddevice`](https://python-sounddevice.readthedocs.io/) |
-| Waveform | [`pyqtgraph`](https://www.pyqtgraph.org/) + `numpy` |
-
-## Quick start
+## Install (adds it to your app menu)
 
 ```bash
-./run.sh
+./install.sh
 ```
 
-This creates a `.venv`, installs dependencies, and launches the app. Or manually:
+This copies the app to `~/.local/share/slowverb`, gives it its own Python environment, and
+adds **Slowverb** with its icon to the app menu. It also appears under "Open With" for audio
+files. Run `./install.sh` again after changing the code to update it, or
+`./install.sh --remove` to uninstall it (saved songs are kept).
+
+For development, `./run.sh [song]` runs straight from this folder.
+
+## What it does
+
+- **Presets:** Slowed + Reverb, Deep Slowed, Nightcore, 8D Slowed, Underwater.
+- **Speed** (0.5×–2×), **Reverb**, **Bass** all change **live** while the song plays.
+- **More:** pitch (±12 semitones), *Keep original pitch* on/off (off gives a vinyl-style
+  slowdown with pure resampling and no stretching artifacts), and Underwater / Telephone /
+  8D Audio.
+- **Saving:** 320 kbps MP3 in `~/Music/Slowverb`, brought up to full loudness (-1 dBFS peak)
+  without distortion.
+- **Song list:** finds music in `~/Music` and `~/Downloads`. You can also browse to any file,
+  drag a file onto the window, or open one from the file manager.
+- **Keys:** Space play/pause · ←/→ jump 5 s · Ctrl+O choose song · Ctrl+S save.
+
+## How the sound works
+
+```
+song ─► speed/pitch ─► headroom ─► bass shelf ─► underwater ─► telephone ─► reverb ─► 8D ─► limiter ─► speakers / MP3
+```
+
+- **Speed/pitch** (`src/stream.py`):
+  - With the original pitch kept, it uses Rubber Band's R3 engine in real-time mode, so speed
+    changes are heard immediately.
+  - In tape mode, a windowed-sinc resampler reads the song faster or slower.
+- **Effects** (`src/dsp.py`): block-based, with state kept between blocks.
+  - Filters are RBJ biquads, and the reverb is Freeverb (JUCE, through pedalboard).
+  - The input is first turned down by about as much as the bass and reverb will add. The
+    lookahead limiter therefore only acts as a safety net and never chops the bass, which was
+    the source of the "distortion on Bluetooth" problem.
+  - On a loud master song, every preset measures about 95 dB SDR.
+- **Playback** (`src/player.py`):
+  - A render thread works about 90 ms ahead, and the sound-card callback only copies data.
+  - Play/pause fades in and out, and seeks and mode switches crossfade, so nothing clicks.
+- **Export** (`src/audio_io.py`) runs exactly the same chain offline. Live playback and the
+  saved file therefore sound the same.
+
+## Tests
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python -m src.main
+.venv/bin/python -m unittest discover -s tests -t .
 ```
 
-### System notes (Linux)
+These cover the effect chain (headroom, limiter, filters), pitch and length after a slowdown,
+how clean the resampler is, and export loudness.
 
-- **PortAudio** is required for sound output (sounddevice wraps it):
-  ```bash
-  sudo apt install libportaudio2        # Debian/Ubuntu
-  ```
-- If `pedalboard` has no wheel for your Python version yet, use Python **3.11 / 3.12**
-  in the venv (the newest interpreters sometimes lag behind on binary wheels).
+## Requirements
 
-## Project layout
-
-```
-src/
-  main.py          # entry point (python -m src.main)
-  main_window.py   # Qt UI: file bar, waveform, sliders, transport, export
-  player.py        # seekable sounddevice playback engine
-  processing.py    # load_audio / effect chain / export + presets
-```
-
-## How "live preview" works here
-
-This starter uses the **re-render-on-release** approach: while you drag a slider the
-label updates instantly, and when you *release* it the effect chain re-renders in a
-background thread, then swaps into the player at the same playback position. It is
-simple and glitch-free.
-
-**Next upgrade**: move the cheap effects
-(reverb, bass, volume) onto a true real-time streaming chain via
-`pedalboard.io.AudioStream` so they update while a slider moves, and keep the
-expensive time-stretch on the re-render path.
+Python 3.11+, PortAudio (`sudo apt install libportaudio2`), and optionally `ffmpeg` for
+.m4a/.opus files.
 
 ## License
 
-Note: `pedalboard` is **GPLv3**. If you distribute this app, it must be GPL-compatible.
-To relicense/close-source later, swap `pedalboard` for LGPL/permissive components
-(SoundTouch, Signalsmith Stretch).
+`pedalboard` and Rubber Band are GPL, so if you distribute this app, it must be
+GPL-compatible.

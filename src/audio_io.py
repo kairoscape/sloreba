@@ -1,0 +1,193 @@
+"""Opening songs, finding the music on this computer, and saving the result."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+from pedalboard.io import AudioFile
+
+from .dsp import FxChain, Params
+from .stream import Reader
+
+AUDIO_EXTS = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif", ".webm"}
+EXPORT_PEAK = 10 ** (-1 / 20)     # -1 dBFS: loud, with room for MP3 overshoot
+MAX_EXPORT_GAIN = 4.0             # never more than +12 dB of make-up gain
+
+
+def _xdg_dir(name: str, fallback: str) -> Path:
+    try:
+        out = subprocess.run(["xdg-user-dir", name], capture_output=True, text=True, timeout=2)
+        p = Path(out.stdout.strip())
+        if out.returncode == 0 and p.is_dir() and p != Path.home():
+            return p
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home() / fallback
+
+
+MUSIC_DIR = _xdg_dir("MUSIC", "Music")
+EXPORT_DIR = MUSIC_DIR / "Slowverb"
+SEARCH_DIRS = [MUSIC_DIR, _xdg_dir("DOWNLOAD", "Downloads")]
+
+
+# --- loading -------------------------------------------------------------------------------
+def load_audio(path: str) -> tuple[np.ndarray, int]:
+    """Decode any audio file -> (float32 stereo array (2, N), sample rate)."""
+    try:
+        with AudioFile(path) as f:
+            audio = f.read(f.frames)
+            sr = int(f.samplerate)
+    except Exception:  # noqa: BLE001 — formats pedalboard can't read on Linux (m4a, opus...)
+        audio, sr = _ffmpeg_decode(path)
+    if audio.ndim == 1:
+        audio = audio[np.newaxis, :]
+    if audio.shape[0] == 1:
+        audio = np.repeat(audio, 2, axis=0)
+    elif audio.shape[0] > 2:
+        audio = audio[:2]
+    return np.ascontiguousarray(audio, dtype=np.float32), sr
+
+
+def _ffmpeg_decode(path: str, sr: int = 44100) -> tuple[np.ndarray, int]:
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("This file type needs ffmpeg, which isn't installed.")
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
+        capture_output=True,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        raise RuntimeError(proc.stderr.decode(errors="replace").strip() or "Couldn't read this file.")
+    return np.frombuffer(proc.stdout, np.float32).reshape(-1, 2).T.copy(), sr
+
+
+# --- library -------------------------------------------------------------------------------
+@dataclass
+class Song:
+    path: str
+    title: str
+    artist: str | None
+    seconds: float
+
+
+def scan_library() -> list[Song]:
+    """Audio files under ~/Music and ~/Downloads, sorted by title."""
+    from mutagen import File as TagFile  # lazy: only needed here
+
+    songs: list[Song] = []
+    seen: set[str] = set()
+    for root in SEARCH_DIRS:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for name in filenames:
+                if Path(name).suffix.lower() not in AUDIO_EXTS:
+                    continue
+                path = os.path.join(dirpath, name)
+                real = os.path.realpath(path)
+                if real in seen:
+                    continue
+                seen.add(real)
+                title, artist, seconds = None, None, 0.0
+                try:
+                    tags = TagFile(path, easy=True)
+                    if tags is not None:
+                        seconds = float(getattr(tags.info, "length", 0) or 0)
+                        title = (tags.get("title") or [None])[0]
+                        artist = (tags.get("artist") or [None])[0]
+                except Exception:  # noqa: BLE001 — unreadable tags: fall back to file name
+                    pass
+                title = (title or "").strip() or Path(name).stem.strip() or name
+                artist = (artist or "").strip() or None
+                songs.append(Song(path, title, artist, seconds))
+    songs.sort(key=lambda s: s.title.casefold())
+    return songs
+
+
+# --- export --------------------------------------------------------------------------------
+def export_name(source: str, p: Params) -> str:
+    """'Song (0.85x reverb bass).mp3' — safe for any file system."""
+    base = re.sub(r"[\\/:*?\"<>|]", "_", source.strip())
+    base = re.sub(r"\s+", " ", base).strip()[:80] or "audio"
+    tags = []
+    if abs(p.speed - 1) > 1e-3:
+        tags.append(f"{p.speed:.2f}x")
+    if p.pitch:
+        tags.append(f"{p.pitch:+.0f}st")
+    if p.reverb > 0:
+        tags.append("reverb")
+    if p.bass > 0:
+        tags.append("bass")
+    for flag, label in ((p.underwater, "underwater"), (p.telephone, "telephone"), (p.eightd, "8D")):
+        if flag:
+            tags.append(label)
+    return f"{base} ({' '.join(tags) or 'remix'}).mp3"
+
+
+def unique_path(folder: Path, name: str) -> Path:
+    path = folder / name
+    stem, ext = path.stem, path.suffix
+    i = 2
+    while path.exists():
+        path = folder / f"{stem} {i}{ext}"
+        i += 1
+    return path
+
+
+def render(
+    audio: np.ndarray,
+    sr: int,
+    p: Params,
+    progress: Callable[[float], None] | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+    block: int = 8192,
+) -> np.ndarray | None:
+    """The whole song through the same chain as live playback. None if cancelled."""
+    reader = Reader(audio, sr, p, 0)
+    fx = FxChain(sr, p)
+    chunks = []
+    while not reader.done:
+        if cancelled():
+            return None
+        chunks.append(fx.process(reader.pull(block)))
+        if progress:
+            progress(reader.position / max(1, audio.shape[1]))
+    # Let the reverb ring out, plus the limiter's lookahead.
+    tail_len = fx.latency + (int(sr * 2.5) if p.reverb > 0 else 0)
+    chunks.append(fx.process(np.zeros((2, tail_len), np.float32)))
+    out = np.concatenate(chunks, axis=1)[:, fx.latency:]
+
+    # Trim trailing silence (the zero padding after the end, quiet reverb tail).
+    loud = np.nonzero(np.abs(out).max(axis=0) > 10 ** (-70 / 20))[0]
+    out = out[:, : (loud[-1] + 1 if len(loud) else 0)]
+
+    # Bring it up to full loudness: the live chain leaves headroom so the limiter rarely
+    # works; offline we know the true peak, so a plain gain restores level without distortion.
+    peak = float(np.abs(out).max()) if out.size else 0.0
+    if peak > 0:
+        out *= min(EXPORT_PEAK / peak, MAX_EXPORT_GAIN)
+    return out
+
+
+def save_mp3(audio: np.ndarray, sr: int, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sr > 48000:                                  # MP3 tops out at 48 kHz
+        from pedalboard.io import StreamResampler
+
+        rs = StreamResampler(sr, 48000, 2)
+        audio = np.concatenate([rs.process(audio), rs.process(None)], axis=1)
+        sr = 48000
+    tmp = path.with_name(f".{path.stem}.part.mp3")
+    try:
+        with AudioFile(str(tmp), "w", samplerate=sr, num_channels=2, quality="320K") as f:
+            f.write(audio)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
