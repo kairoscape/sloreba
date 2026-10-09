@@ -38,6 +38,40 @@ BUTTERWORTH_Q = 1 / math.sqrt(2)
 
 
 @dataclass(frozen=True)
+class Effect:
+    """An effect that can be switched on for the whole song or dropped on a stretch of it."""
+
+    key: str        # attribute name on Params, and the id stored in a Moment
+    label: str
+    color: str      # shown on the timeline
+
+
+# Add new droppable effects here (and give them a mix in FxChain.process).
+EFFECTS: dict[str, Effect] = {
+    "underwater": Effect("underwater", "Underwater", "#5aa9ff"),
+    "telephone": Effect("telephone", "Telephone", "#ffb35c"),
+    "eightd": Effect("eightd", "8D Audio", "#6fe3a5"),
+}
+
+DEFAULT_FADE = 0.4
+
+
+@dataclass(frozen=True)
+class Moment:
+    """An effect on part of the song. Times are in *song* seconds (before slowing down), so a
+    moment stays on the same bit of music when the speed changes."""
+
+    effect: str
+    start: float
+    end: float
+    fade: float = DEFAULT_FADE   # seconds to fade in and out, inside [start, end]
+
+    def envelope(self, t: np.ndarray) -> np.ndarray:
+        f = max(self.fade, 0.005)
+        return np.clip(np.minimum((t - self.start) / f, (self.end - t) / f), 0.0, 1.0)
+
+
+@dataclass(frozen=True)
 class Params:
     """Everything the user can change."""
 
@@ -47,17 +81,23 @@ class Params:
     reverb: float = 0.0         # 0..1
     bass: float = 0.0           # 0..1 -> 0..MAX_BASS_DB
 
+    # Whole-song effects
     underwater: bool = False
     telephone: bool = False
     eightd: bool = False
+
+    # Effects on parts of the song
+    moments: tuple[Moment, ...] = ()
 
     @property
     def bass_db(self) -> float:
         return self.bass * MAX_BASS_DB
 
     def same_sound(self, other: "Params") -> bool:
-        """Equal ignoring keep_pitch (used to highlight the matching preset)."""
-        return replace(self, keep_pitch=True) == replace(other, keep_pitch=True)
+        """Equal ignoring keep_pitch and moments (used to highlight the matching preset)."""
+        def norm(p: "Params") -> "Params":
+            return replace(p, keep_pitch=True, moments=())
+        return norm(self) == norm(other)
 
 
 PRESETS: dict[str, Params] = {
@@ -198,8 +238,21 @@ class FxChain:
         db = p.bass_db + p.reverb * REVERB_HEADROOM_DB + (STRETCH_HEADROOM_DB if stretched else 0)
         return 10 ** (-db / 20)
 
-    def process(self, x: np.ndarray) -> np.ndarray:
-        """x: float32 (2, n) -> float32 (2, n), delayed by `latency` frames."""
+    def _mix(self, key: str, glided: np.ndarray, t: np.ndarray | None) -> np.ndarray:
+        """Whole-song toggle (glided) combined with any moments of this effect covering t."""
+        if t is None:
+            return glided
+        mix = glided
+        for m in self.params.moments:
+            if m.effect == key and t[-1] >= m.start and t[0] <= m.end:
+                mix = np.maximum(mix, m.envelope(t))
+        return mix
+
+    def process(self, x: np.ndarray, t: np.ndarray | None = None) -> np.ndarray:
+        """x: float32 (2, n) -> float32 (2, n), delayed by `latency` frames.
+
+        t: song time in seconds for each sample (needed for moments; None ignores them).
+        """
         p = self.params
         n = x.shape[1]
         if n == 0:
@@ -216,10 +269,12 @@ class FxChain:
 
         uw = _glide(self._uw, float(p.underwater), k, n)
         self._uw = float(uw[-1])
+        uw = self._mix("underwater", uw, t)
         y = y + (self._underwater(y) - y) * uw          # filters always run: no click on toggle
 
         tel = _glide(self._tel, float(p.telephone), k, n)
         self._tel = float(tel[-1])
+        tel = self._mix("telephone", tel, t)
         y = y + (np.tanh(self._telephone(y) * TEL_DRIVE) - y) * tel
 
         self._reverb.wet_level = p.reverb * 0.5       # JUCE glides this internally
@@ -229,7 +284,8 @@ class FxChain:
         self._lfo_phase = float(phase[-1] % (2 * math.pi))
         pan = _glide(self._pan, float(p.eightd), k, n)
         self._pan = float(pan[-1])
-        if self._pan > 1e-4 or pan[0] > 1e-4:
+        pan = self._mix("eightd", pan, t)
+        if pan.max() > 1e-4:
             lfo = np.sin(phase)
             gl = np.sqrt(0.5 * (1 - lfo))
             gr = np.sqrt(0.5 * (1 + lfo))

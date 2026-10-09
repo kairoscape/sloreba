@@ -13,8 +13,8 @@ from typing import Callable
 import numpy as np
 from pedalboard.io import AudioFile
 
-from .dsp import FxChain, Params
-from .stream import Reader
+from .dsp import EFFECTS, FxChain, Params
+from .stream import Reader, song_times
 
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif", ".webm"}
 EXPORT_PEAK = 10 ** (-1 / 20)     # -1 dBFS: loud, with room for MP3 overshoot
@@ -125,9 +125,10 @@ def export_name(source: str, p: Params) -> str:
         tags.append("reverb")
     if p.bass > 0:
         tags.append("bass")
-    for flag, label in ((p.underwater, "underwater"), (p.telephone, "telephone"), (p.eightd, "8D")):
-        if flag:
-            tags.append(label)
+    used = {m.effect for m in p.moments}
+    for key in EFFECTS:
+        if getattr(p, key) or key in used:
+            tags.append("8D" if key == "eightd" else key)
     return f"{base} ({' '.join(tags) or 'remix'}).mp3"
 
 
@@ -156,7 +157,9 @@ def render(
     while not reader.done:
         if cancelled():
             return None
-        chunks.append(fx.process(reader.pull(block)))
+        start = reader.position
+        y = reader.pull(block)
+        chunks.append(fx.process(y, song_times(start, reader.position, block, sr) if p.moments else None))
         if progress:
             progress(reader.position / max(1, audio.shape[1]))
     # Let the reverb ring out, plus the limiter's lookahead.

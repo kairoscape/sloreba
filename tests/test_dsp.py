@@ -11,7 +11,7 @@ import unittest
 import numpy as np
 
 from src.audio_io import EXPORT_PEAK, export_name, render
-from src.dsp import CEILING, FxChain, Params
+from src.dsp import CEILING, FxChain, Moment, Params
 from src.stream import Reader
 
 SR = 44100
@@ -130,6 +130,38 @@ class ReaderTest(unittest.TestCase):
         self.assertAlmostEqual(r.position / SR, 1.5, delta=0.05)
 
 
+class MomentTest(unittest.TestCase):
+    def test_underwater_moment_only_affects_its_part_of_the_song(self):
+        # 5 kHz tone, underwater from 1.0 s to 2.0 s of the song, played at half speed:
+        # the muffled stretch must land at 2.0-4.0 s of the output.
+        x = sine(5000, 0.5, 3.0)
+        p = Params(speed=0.5, keep_pitch=False, moments=(Moment("underwater", 1.0, 2.0, fade=0.1),))
+        y = render(x, SR, p)
+
+        def level(a, b):
+            return rms(y[:, int(a * SR):int(b * SR)], skip=0)
+
+        self.assertLess(level(2.3, 3.7) / level(0.5, 1.7), 0.05)      # muffled inside
+        self.assertGreater(level(4.3, 5.5) / level(0.5, 1.7), 0.9)    # back to normal after
+
+    def test_moment_fades_instead_of_clicking(self):
+        x = sine(5000, 0.5, 2.0)
+        fx = FxChain(SR, Params(moments=(Moment("underwater", 0.5, 1.5, fade=0.4),)))
+        t = np.arange(x.shape[1]) / SR
+        y = np.concatenate([fx.process(x[:, i:i + 1024], t[i:i + 1024]) for i in range(0, x.shape[1], 1024)], 1)
+        env = np.abs(y[0]).reshape(-1, 441).max(axis=1)              # 10 ms peak envelope
+        self.assertLess(np.abs(np.diff(env)).max(), 0.1)             # no sudden jumps
+
+    def test_without_song_times_moments_are_ignored(self):
+        x = sine(5000, 0.5, 1.0)
+        y = run_fx(Params(moments=(Moment("underwater", 0.0, 1.0),)), x)
+        self.assertAlmostEqual(rms(y) / rms(x[:, : y.shape[1]]), 1.0, places=2)
+
+    def test_presets_ignore_moments(self):
+        a = Params(speed=0.85, moments=(Moment("telephone", 1, 2),))
+        self.assertTrue(a.same_sound(Params(speed=0.85)))
+
+
 class ExportTest(unittest.TestCase):
     def test_render_is_loud_but_never_clips(self):
         x = sine(80, 0.99, 2.0)
@@ -141,6 +173,7 @@ class ExportTest(unittest.TestCase):
         name = export_name('  Mr. Brightside / live  ', Params(speed=0.85, reverb=0.4, bass=0.3))
         self.assertEqual(name, "Mr. Brightside _ live (0.85x reverb bass).mp3")
         self.assertEqual(export_name("", Params()), "audio (remix).mp3")
+        self.assertEqual(export_name("a", Params(moments=(Moment("eightd", 1, 2),))), "a (8D).mp3")
 
 
 if __name__ == "__main__":

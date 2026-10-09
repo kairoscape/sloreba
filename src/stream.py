@@ -29,6 +29,11 @@ _RB_OPTIONS = (
 _SINC_HALF_TAPS = 16
 
 
+def song_times(start: float, end: float, n: int, sr: int) -> np.ndarray:
+    """Song time (seconds) of each of n output samples that covered source frames start..end."""
+    return (start + (end - start) * np.arange(n) / n) / sr
+
+
 def topology(p: Params) -> tuple[bool, bool]:
     """(resample?, rubber band?) — a reader must be rebuilt when this changes."""
     tape = not p.keep_pitch

@@ -66,6 +66,19 @@ QLineEdit {{
     background: {SURFACE_HI}; border: 1px solid transparent; border-radius: 10px; padding: 9px 12px;
 }}
 QLineEdit:focus {{ border-color: {ACCENT}; }}
+QDoubleSpinBox, QComboBox {{
+    background: {SURFACE_HI}; border: 1px solid transparent; border-radius: 10px; padding: 7px 10px;
+}}
+QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
+QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox QAbstractItemView {{ background: {SURFACE_HI}; selection-background-color: #3a2c55; border: none; }}
+QMenu {{ background: {SURFACE_HI}; border: 1px solid #3b3546; border-radius: 10px; padding: 6px; }}
+QMenu::item {{ padding: 8px 18px; border-radius: 6px; }}
+QMenu::item:selected {{ background: #3a2c55; }}
+QFrame#editor {{ background: {SURFACE_HI}; border-radius: 14px; }}
+QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{
+    background: {BG}; padding: 6px 8px;
+}}
 QListWidget {{ background: {BG}; border: none; outline: none; }}
 QListWidget::item {{ border-radius: 10px; }}
 QListWidget::item:hover {{ background: {SURFACE}; }}
@@ -155,7 +168,12 @@ class Waveform(QtWidgets.QWidget):
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._peaks = np.zeros(0)
         self._fraction = 0.0
+        self._bands: list[tuple[float, float, str]] = []   # (start, end) as fractions, colour
         self.setAccessibleName("Song position")
+
+    def set_bands(self, bands: list[tuple[float, float, str]]) -> None:
+        self._bands = bands
+        self.update()
 
     def set_audio(self, audio: np.ndarray | None, buckets: int = 160) -> None:
         if audio is None or audio.shape[1] < buckets:
@@ -182,6 +200,11 @@ class Waveform(QtWidgets.QWidget):
             p.setBrush(QtGui.QColor("#3b3546"))
             p.drawRoundedRect(QtCore.QRectF(0, h / 2 - 1, w, 2), 1, 1)
             return
+        for f0, f1, color in self._bands:
+            c = QtGui.QColor(color)
+            c.setAlpha(38)
+            p.setBrush(c)
+            p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
         step = w / n
         bar = max(1.5, step * 0.6)
         played = QtGui.QColor(ACCENT)
@@ -295,3 +318,216 @@ class FlowLayout(QtWidgets.QLayout):
             x += hint.width() + self._spacing
             line = max(line, hint.height())
         return y + line - rect.y()
+
+
+def fmt_precise(seconds: float) -> str:
+    """1:02.5"""
+    seconds = max(0.0, seconds)
+    m, s = divmod(round(seconds, 1), 60)
+    return f"{int(m)}:{s:04.1f}"
+
+
+def parse_time(text: str) -> float | None:
+    """'1:02.5', '62.5', '1:02' -> seconds."""
+    text = text.strip().replace(",", ".")
+    try:
+        if ":" in text:
+            m, s = text.split(":", 1)
+            return int(m or 0) * 60 + float(s or 0)
+        return float(text)
+    except ValueError:
+        return None
+
+
+class TimeEdit(QtWidgets.QLineEdit):
+    """A m:ss.s field. ↑/↓ or the mouse wheel nudge by 0.1 s (Shift: 1 s)."""
+
+    edited = QtCore.Signal(float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._value = 0.0
+        self.setFixedWidth(84)
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.setToolTip("Type a time like 1:02.5 — ↑/↓ nudge by 0.1 s, Shift for 1 s")
+        self.editingFinished.connect(self._commit)
+
+    def set_seconds(self, v: float) -> None:
+        self._value = v
+        if not self.hasFocus() or not self.isModified():
+            self.setText(fmt_precise(v))
+
+    def _commit(self) -> None:
+        v = parse_time(self.text())
+        self.setModified(False)
+        if v is None:
+            self.setText(fmt_precise(self._value))
+            return
+        self.edited.emit(v)
+
+    def _nudge(self, steps: int, coarse: bool) -> None:
+        self.setModified(False)
+        self.edited.emit(max(0.0, self._value + steps * (1.0 if coarse else 0.1)))
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() in (QtCore.Qt.Key.Key_Up, QtCore.Qt.Key.Key_Down):
+            shift = bool(e.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+            self._nudge(1 if e.key() == QtCore.Qt.Key.Key_Up else -1, shift)
+            return
+        super().keyPressEvent(e)
+
+    def wheelEvent(self, e) -> None:  # noqa: N802
+        if self.hasFocus():
+            shift = bool(e.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+            self._nudge(1 if e.angleDelta().y() > 0 else -1, shift)
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
+
+class MomentLane(QtWidgets.QWidget):
+    """The moments (effects on parts of the song) as coloured bars under the waveform.
+
+    Click a bar to select it, drag its middle to move it, drag its ends to resize it.
+    Times are song seconds; overlapping moments stack onto extra rows.
+    """
+
+    changed = QtCore.Signal(object)     # tuple[Moment, ...] while dragging
+    selected = QtCore.Signal(object)    # index or None
+
+    ROW = 24
+    GAP = 4
+    EDGE = 7
+    MIN_LEN = 0.5
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.moments: tuple = ()
+        self.colors: dict[str, str] = {}
+        self.labels: dict[str, str] = {}
+        self.total = 1.0
+        self.current: int | None = None
+        self._drag: tuple[str, int, float] | None = None
+        self._rows: list[int] = []
+        self.setMouseTracking(True)
+        self.setAccessibleName("Effects on parts of the song")
+        self._relayout()
+
+    def set_state(self, moments: tuple, total: float, current: int | None) -> None:
+        self.moments, self.total, self.current = moments, max(total, 1e-6), current
+        self._relayout()
+        self.update()
+
+    def _relayout(self) -> None:
+        ends: list[float] = []
+        self._rows = [0] * len(self.moments)
+        for i in sorted(range(len(self.moments)), key=lambda i: self.moments[i].start):
+            m = self.moments[i]
+            row = next((r for r, e in enumerate(ends) if e <= m.start), len(ends))
+            if row == len(ends):
+                ends.append(m.end)
+            else:
+                ends[row] = m.end
+            self._rows[i] = row
+        rows = max(1, len(ends))
+        self.setFixedHeight(rows * self.ROW + (rows - 1) * self.GAP)
+
+    def _rect(self, i: int) -> QtCore.QRectF:
+        m = self.moments[i]
+        x0 = m.start / self.total * self.width()
+        x1 = m.end / self.total * self.width()
+        if x1 - x0 < 8:
+            x1 = x0 + 8
+        return QtCore.QRectF(x0, self._rows[i] * (self.ROW + self.GAP), x1 - x0, self.ROW)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        if not self.moments:
+            p.setPen(QtGui.QColor("#6f677c"))
+            p.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter,
+                       "Effects on part of the song show up here")
+            return
+        order = [i for i in range(len(self.moments)) if i != self.current]
+        if self.current is not None:
+            order.append(self.current)
+        for i in order:
+            m = self.moments[i]
+            r = self._rect(i)
+            color = QtGui.QColor(self.colors.get(m.effect, ACCENT))
+            if i != self.current:
+                color.setAlpha(170)
+            p.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 2) if i == self.current else QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 7, 7)
+            label = self.labels.get(m.effect, m.effect)
+            fm = p.fontMetrics()
+            if fm.horizontalAdvance(label) + 16 <= r.width():
+                p.setPen(QtGui.QColor("#120f18"))
+                p.drawText(r.adjusted(8, 0, -4, 0), QtCore.Qt.AlignmentFlag.AlignVCenter, label)
+            else:                                   # too short: name it beside the bar
+                p.setPen(QtGui.QColor(self.colors.get(m.effect, ACCENT)))
+                room = self.width() - r.right() - 6
+                if room >= fm.horizontalAdvance(label):
+                    p.drawText(QtCore.QRectF(r.right() + 6, r.top(), room, r.height()),
+                               QtCore.Qt.AlignmentFlag.AlignVCenter, label)
+                else:
+                    p.drawText(QtCore.QRectF(0, r.top(), r.left() - 6, r.height()),
+                               QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignRight, label)
+
+    def _hit(self, pos: QtCore.QPointF) -> tuple[int, str] | None:
+        order = ([self.current] if self.current is not None else []) + [
+            i for i in reversed(range(len(self.moments))) if i != self.current
+        ]
+        for i in order:
+            r = self._rect(i)
+            if r.adjusted(-3, 0, 3, 0).contains(pos):
+                if pos.x() <= r.left() + self.EDGE:
+                    return i, "start"
+                if pos.x() >= r.right() - self.EDGE:
+                    return i, "end"
+                return i, "move"
+        return None
+
+    def _t(self, x: float) -> float:
+        return min(max(x / max(1, self.width()) * self.total, 0.0), self.total)
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        hit = self._hit(e.position())
+        if hit is None:
+            self._drag = None
+            self.selected.emit(None)
+            return
+        i, mode = hit
+        self._drag = (mode, i, self._t(e.position().x()) - self.moments[i].start)
+        self.selected.emit(i)
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        if self._drag is None:
+            hit = self._hit(e.position())
+            shape = QtCore.Qt.CursorShape.ArrowCursor
+            if hit:
+                shape = (QtCore.Qt.CursorShape.SizeHorCursor if hit[1] != "move"
+                         else QtCore.Qt.CursorShape.OpenHandCursor)
+            self.setCursor(shape)
+            return
+        from dataclasses import replace
+
+        mode, i, grab = self._drag
+        m = self.moments[i]
+        t = round(self._t(e.position().x()), 1)
+        if mode == "start":
+            m = replace(m, start=min(t, m.end - self.MIN_LEN))
+        elif mode == "end":
+            m = replace(m, end=max(t, m.start + self.MIN_LEN))
+        else:
+            length = m.end - m.start
+            start = round(min(max(self._t(e.position().x()) - grab, 0.0), self.total - length), 1)
+            m = replace(m, start=start, end=round(start + length, 2))
+        self.changed.emit(self.moments[:i] + (m,) + self.moments[i + 1:])
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        self._drag = None
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        self.update()

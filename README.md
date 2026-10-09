@@ -23,11 +23,26 @@ For development, `./run.sh [song]` runs straight from this folder.
 - **More:** pitch (±12 semitones), *Keep original pitch* on/off (off gives a vinyl-style
   slowdown with pure resampling and no stretching artifacts), and Underwater / Telephone /
   8D Audio.
+- **Moments: effects on part of the song.** While the song plays, press **+ Add effect** to
+  drop Underwater, Telephone or 8D at that point. Each moment can be adjusted:
+  - Drag its bar to move it, or drag its ends to resize it.
+  - Type exact times like `1:02.5` (↑/↓ nudges by 0.1 s, Shift by 1 s), or use **Now** to set
+    the start or end to where the song is playing.
+  - Set the fade length, and use **Preview** to hear it from just before it starts.
+  - Times are shown as heard. Moments are pinned to the music itself, so they stay on the same
+    part of the song when you change the speed.
 - **Saving:** 320 kbps MP3 in `~/Music/Slowverb`, brought up to full loudness (-1 dBFS peak)
   without distortion.
 - **Song list:** finds music in `~/Music` and `~/Downloads`. You can also browse to any file,
   drag a file onto the window, or open one from the file manager.
-- **Keys:** Space play/pause · ←/→ jump 5 s · Ctrl+O choose song · Ctrl+S save.
+- **Keys:** Space play/pause · ←/→ jump 5 s · Ctrl+O choose song · Ctrl+S save ·
+  Delete removes the selected moment · Esc deselects it.
+
+### Adding a new effect
+
+Register the effect in `EFFECTS` (`src/dsp.py`) with a name and a timeline colour, then mix it
+into `FxChain.process` with `self._mix("<key>", ...)`. It then works both as a whole-song
+toggle and as a droppable moment.
 
 ## How the sound works
 
@@ -58,7 +73,8 @@ song ─► speed/pitch ─► headroom ─► bass shelf ─► underwater ─�
 ```
 
 These cover the effect chain (headroom, limiter, filters), pitch and length after a slowdown,
-how clean the resampler is, and export loudness.
+how clean the resampler is, moments (where they land, and that they fade without clicks), and
+export loudness.
 
 ## Requirements
 

@@ -7,7 +7,9 @@ SCREEN CONTRACT
 - SEE FIRST: the song card — its title and the big play button (before a song is picked: the
   "Choose a song" button).
 - GLANCE: the sound presets, and the three core sliders (Speed, Reverb, Bass).
-- ON TAP: "More" — pitch, keep-original-pitch, Underwater / Telephone / 8D; the song list.
+- ON TAP: "+ Add effect" drops an effect on part of the song (a "moment"); its timing editor
+  only appears while one is selected. "More" — pitch, keep-original-pitch, whole-song
+  Underwater / Telephone / 8D. The song list.
 - OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
 - PRIMARY ACTION: "Save to Music" (the only filled button once a song is loaded).
 """
@@ -26,11 +28,14 @@ from .audio_io import (
     AUDIO_EXTS, EXPORT_DIR, SEARCH_DIRS, Song, export_name, load_audio, render, save_mp3,
     scan_library, unique_path,
 )
-from .dsp import PRESETS, Params
+from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .player import Player
 from .widgets import (
-    MUTED, STYLE, TEXT, FlowLayout, PlayButton, SliderRow, Toggle, Waveform, set_role,
+    MUTED, STYLE, TEXT, FlowLayout, MomentLane, PlayButton, SliderRow, TimeEdit, Toggle, Waveform,
+    set_role,
 )
+
+NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
 
 
 # --- background work -----------------------------------------------------------------------
@@ -237,6 +242,8 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Ctrl+S", self._save),
             ("Left", lambda: self._nudge(-5)),
             ("Right", lambda: self._nudge(5)),
+            ("Delete", self._remove_moment),
+            ("Escape", lambda: self._select_moment(None)),
         ):
             QtGui.QShortcut(QtGui.QKeySequence(keys), self, fn)
 
@@ -307,6 +314,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.wave = Waveform()
         self.wave.seek.connect(self.player.seek)
         ll.addWidget(self.wave)
+        ll.addSpacing(6)
+        self.lane = MomentLane()
+        self.lane.colors = {k: e.color for k, e in EFFECTS.items()}
+        self.lane.labels = {k: e.label for k, e in EFFECTS.items()}
+        self.lane.changed.connect(self._set_moments)
+        self.lane.selected.connect(self._select_moment)
+        ll.addWidget(self.lane)
         times = QtWidgets.QHBoxLayout()
         self.pos_label = set_role(QtWidgets.QLabel("0:00"), "role", "muted")
         self.dur_label = set_role(QtWidgets.QLabel("0:00"), "role", "muted")
@@ -314,9 +328,23 @@ class MainWindow(QtWidgets.QMainWindow):
         times.addStretch(1)
         times.addWidget(self.dur_label)
         ll.addLayout(times)
+        transport = QtWidgets.QGridLayout()
+        transport.setColumnStretch(0, 1)
+        transport.setColumnStretch(2, 1)
+        self.add_btn = set_role(QtWidgets.QPushButton("+ Add effect"), "kind", "chip")
+        self.add_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.add_btn.setToolTip("Put an effect on the song from where it's playing now")
+        add_menu = QtWidgets.QMenu(self.add_btn)
+        for key, eff in EFFECTS.items():
+            add_menu.addAction(eff.label, lambda k=key: self._add_moment(k))
+        self.add_btn.setMenu(add_menu)
+        self.add_btn.setStyleSheet("QPushButton::menu-indicator { width: 0; }")
+        transport.addWidget(self.add_btn, 0, 0, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self._toggle_play)
-        ll.addWidget(self.play_btn, 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        transport.addWidget(self.play_btn, 0, 1)
+        ll.addLayout(transport)
+        ll.addWidget(self._build_moment_editor())
         self.song_stack.addWidget(loaded)
 
         # - loading state
@@ -388,6 +416,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pitch = SliderRow("Pitch", -12, 12, 1, lambda v: f"{v:+.0f} st" if v else "0")
         self.pitch.changed.connect(lambda v: self._set(pitch=float(v)))
         ml.addWidget(self.pitch)
+        ml.addWidget(set_role(QtWidgets.QLabel("On the whole song"), "role", "muted"))
         fx = QtWidgets.QWidget()
         fl = FlowLayout(fx)
         self.fx_buttons: dict[str, QtWidgets.QPushButton] = {}
@@ -450,6 +479,68 @@ class MainWindow(QtWidgets.QMainWindow):
         self._saved_path: Path | None = None
         root.addWidget(self.save_stack)
 
+    def _build_moment_editor(self) -> QtWidgets.QWidget:
+        """Timing for the selected moment. Times shown are as heard (after slowing down)."""
+        box = QtWidgets.QFrame(objectName="editor")
+        lay = QtWidgets.QVBoxLayout(box)
+        lay.setContentsMargins(14, 10, 14, 12)
+        lay.setSpacing(8)
+
+        top = QtWidgets.QHBoxLayout()
+        self.ed_dot = QtWidgets.QLabel()
+        self.ed_dot.setFixedSize(12, 12)
+        self.ed_effect = QtWidgets.QComboBox()
+        for key, eff in EFFECTS.items():
+            self.ed_effect.addItem(eff.label, key)
+        self.ed_effect.activated.connect(
+            lambda i: self._edit_moment(effect=self.ed_effect.itemData(i)))
+        top.addWidget(self.ed_dot)
+        top.addWidget(self.ed_effect)
+        top.addStretch(1)
+        for text, fn, tip in (
+            ("Preview", self._preview_moment, "Play from just before this effect"),
+            ("Remove", self._remove_moment, "Remove this effect (Delete)"),
+        ):
+            b = set_role(QtWidgets.QPushButton(text), "kind", "link")
+            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            top.addWidget(b)
+        lay.addLayout(top)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(6)
+        self.ed_start, self.ed_end = TimeEdit(), TimeEdit()
+        for label, edit, field in (("From", self.ed_start, "start"), ("to", self.ed_end, "end")):
+            row.addWidget(set_role(QtWidgets.QLabel(label), "role", "muted"))
+            edit.edited.connect(lambda heard, f=field: self._set_moment_time(f, heard))
+            row.addWidget(edit)
+            now = set_role(QtWidgets.QPushButton("Now"), "kind", "link")
+            now.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            now.setToolTip(f"Set the {'start' if field == 'start' else 'end'} to where the song is playing")
+            now.clicked.connect(lambda _=False, f=field: self._set_moment_time(
+                f, self.player.position_seconds / self.params.speed))
+            row.addWidget(now)
+            row.addSpacing(8)
+        row.addStretch(1)
+        row.addWidget(set_role(QtWidgets.QLabel("Fade"), "role", "muted"))
+        self.ed_fade = QtWidgets.QDoubleSpinBox()
+        self.ed_fade.setRange(0.0, 5.0)
+        self.ed_fade.setSingleStep(0.1)
+        self.ed_fade.setDecimals(1)
+        self.ed_fade.setSuffix(" s")
+        self.ed_fade.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.ed_fade.setFixedWidth(64)
+        self.ed_fade.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.ed_fade.setToolTip("How long the effect takes to fade in and out")
+        self.ed_fade.valueChanged.connect(lambda v: self._edit_moment(fade=v * self.params.speed))
+        row.addWidget(self.ed_fade)
+        lay.addLayout(row)
+        self.editor = box
+        self._moment: int | None = None
+        box.hide()
+        return box
+
     def _toggle_more(self, on: bool) -> None:
         self.more.setVisible(on)
         self.more_btn.setArrowType(QtCore.Qt.ArrowType.DownArrow if on else QtCore.Qt.ArrowType.RightArrow)
@@ -488,9 +579,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.title_label.setText(title)
         self.subtitle.setText(artist or os.path.basename(path))
         self.subtitle.setToolTip(path)
+        self._moment = None
+        self.params = replace(self.params, moments=())     # moments belong to a song
         self.player.set_params(self.params)
         self.player.load(audio, sr)
         self.wave.set_audio(audio)
+        self._sync_controls()
         self.save_stack.setCurrentIndex(0)
         self.empty_error.hide()
         self._set_song_state("loaded")
@@ -514,7 +608,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _apply_preset(self, name: str) -> None:
         base = Params() if name == "Original" else PRESETS[name]
-        self.params = replace(base, keep_pitch=self.params.keep_pitch)
+        self.params = replace(base, keep_pitch=self.params.keep_pitch, moments=self.params.moments)
         self.player.set_params(self.params)
         self._sync_controls()
 
@@ -537,6 +631,89 @@ class MainWindow(QtWidgets.QMainWindow):
             self.more_btn.setChecked(True)
         if self.save_stack.currentIndex() == 2:      # settings changed since the last save
             self.save_stack.setCurrentIndex(0)
+        self._sync_moments()
+
+    # --- moments (effects on part of the song) ---------------------------------------------
+    def _sync_moments(self) -> None:
+        moments = self.params.moments
+        total = self._audio.shape[1] / self._sr if self._audio is not None else 1.0
+        if self._moment is not None and self._moment >= len(moments):
+            self._moment = None
+        self.lane.set_state(moments, total, self._moment)
+        self.wave.set_bands([(m.start / total, m.end / total, EFFECTS[m.effect].color) for m in moments])
+        self.editor.setVisible(self._moment is not None)
+        if self._moment is None:
+            return
+        m, speed = moments[self._moment], self.params.speed
+        self.ed_dot.setStyleSheet(f"background: {EFFECTS[m.effect].color}; border-radius: 6px;")
+        self.ed_effect.setCurrentIndex(self.ed_effect.findData(m.effect))
+        self.ed_start.set_seconds(m.start / speed)
+        self.ed_end.set_seconds(m.end / speed)
+        self.ed_fade.blockSignals(True)
+        self.ed_fade.setValue(m.fade / speed)
+        self.ed_fade.blockSignals(False)
+
+    def _set_moments(self, moments: tuple) -> None:
+        self._set(moments=tuple(moments))
+
+    def _select_moment(self, index: int | None) -> None:
+        self._moment = index
+        self._sync_moments()
+
+    def _add_moment(self, effect: str) -> None:
+        if self._audio is None:
+            return
+        total = self._audio.shape[1] / self._sr
+        length = min(NEW_MOMENT_SECONDS * self.params.speed, total)
+        start = self.player.position_seconds
+        end = min(start + length, total)
+        start = max(0.0, end - length)
+        self._moment = len(self.params.moments)
+        self._set(moments=self.params.moments + (Moment(effect, round(start, 1), round(end, 1), DEFAULT_FADE),))
+
+    def _edit_moment(self, **changes) -> None:
+        if self._moment is None:
+            return
+        ms = list(self.params.moments)
+        ms[self._moment] = replace(ms[self._moment], **changes)
+        self._set(moments=tuple(ms))
+
+    def _set_moment_time(self, field: str, heard_seconds: float) -> None:
+        """Start/end typed or picked in heard time; kept at least 0.5 s apart."""
+        if self._moment is None or self._audio is None:
+            return
+        total = self._audio.shape[1] / self._sr
+        m = self.params.moments[self._moment]
+        t = round(min(max(heard_seconds * self.params.speed, 0.0), total), 2)
+        length = m.end - m.start
+        if field == "start":
+            if t > m.end - MomentLane.MIN_LEN:          # past the end: move the whole moment
+                t = min(t, total - length)
+                self._edit_moment(start=t, end=round(t + length, 2))
+            else:
+                self._edit_moment(start=t)
+        else:
+            if t < m.start + MomentLane.MIN_LEN:        # before the start: move it back
+                t = max(t, length)
+                self._edit_moment(start=round(t - length, 2), end=t)
+            else:
+                self._edit_moment(end=t)
+
+    def _remove_moment(self) -> None:
+        if self._moment is None:
+            return
+        ms = list(self.params.moments)
+        del ms[self._moment]
+        self._moment = None
+        self._set(moments=tuple(ms))
+
+    def _preview_moment(self) -> None:
+        if self._moment is None or self._audio is None:
+            return
+        m = self.params.moments[self._moment]
+        lead_in = 2.0 * self.params.speed                     # 2 s heard before it starts
+        self.player.seek(max(0.0, m.start - lead_in) / (self._audio.shape[1] / self._sr))
+        self.player.play()
 
     # --- transport -------------------------------------------------------------------------
     def _toggle_play(self) -> None:

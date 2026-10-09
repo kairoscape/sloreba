@@ -17,7 +17,7 @@ import numpy as np
 import sounddevice as sd
 
 from .dsp import FxChain, Params
-from .stream import Reader, topology
+from .stream import Reader, song_times, topology
 
 BLOCK = 1024
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
@@ -151,15 +151,17 @@ class Player:
             if seek is not None:
                 new = Reader(audio, sr, p, seek)
                 old_block = reader.pull(BLOCK)
+                start = new.position
                 new_block = new.pull(BLOCK)
                 ramp = np.linspace(0, 1, BLOCK, dtype=np.float32)
                 block = old_block * (1 - ramp) + new_block * ramp
-                reader, pos = new, new.position
+                reader = new
             else:
                 reader.set_params(p)
+                start = reader.position
                 block = reader.pull(BLOCK)
-                pos = reader.position
-            out = fx.process(block)
+            pos = reader.position
+            out = fx.process(block, song_times(start, pos, BLOCK, sr) if p.moments else None)
 
             with self._cond:
                 if self._reader is started:         # UI didn't load/jump meanwhile
