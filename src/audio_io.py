@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -21,7 +22,19 @@ EXPORT_PEAK = 10 ** (-1 / 20)     # -1 dBFS: loud, with room for MP3 overshoot
 MAX_EXPORT_GAIN = 4.0             # never more than +12 dB of make-up gain
 
 
-def _xdg_dir(name: str, fallback: str) -> Path:
+WINDOWS = sys.platform == "win32"
+# Keep ffmpeg from flashing a console window when the app runs without one (Slowverb.exe).
+_NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
+
+
+def _user_dir(name: str, fallback: str) -> Path:
+    """The user's Music / Downloads folder, wherever they moved it (OneDrive, another drive)."""
+    if WINDOWS:
+        from PySide6.QtCore import QStandardPaths  # works without a QApplication
+
+        kind = {"MUSIC": QStandardPaths.MusicLocation, "DOWNLOAD": QStandardPaths.DownloadLocation}[name]
+        p = Path(QStandardPaths.writableLocation(kind))
+        return p if str(p) and p != Path.home() else Path.home() / fallback
     try:
         out = subprocess.run(["xdg-user-dir", name], capture_output=True, text=True, timeout=2)
         p = Path(out.stdout.strip())
@@ -32,9 +45,18 @@ def _xdg_dir(name: str, fallback: str) -> Path:
     return Path.home() / fallback
 
 
-MUSIC_DIR = _xdg_dir("MUSIC", "Music")
+MUSIC_DIR = _user_dir("MUSIC", "Music")
 EXPORT_DIR = MUSIC_DIR / "Slowverb"
-SEARCH_DIRS = [MUSIC_DIR, _xdg_dir("DOWNLOAD", "Downloads")]
+SEARCH_DIRS = [MUSIC_DIR, _user_dir("DOWNLOAD", "Downloads")]
+
+
+def pretty_dir(path: Path | str) -> str:
+    """A folder as people say it: '~/Music' on Linux, 'Music' on Windows."""
+    s, home = str(path), str(Path.home())
+    if s.lower().startswith(home.lower()):
+        rest = s[len(home):].lstrip("\\/")
+        return (rest or s) if WINDOWS else "~" + s[len(home):]
+    return s
 
 
 # --- loading -------------------------------------------------------------------------------
@@ -44,7 +66,7 @@ def load_audio(path: str) -> tuple[np.ndarray, int]:
         with AudioFile(path) as f:
             audio = f.read(f.frames)
             sr = int(f.samplerate)
-    except Exception:  # noqa: BLE001 — formats pedalboard can't read on Linux (m4a, opus...)
+    except Exception:  # noqa: BLE001 — formats pedalboard can't read here (m4a, opus...)
         audio, sr = _ffmpeg_decode(path)
     if audio.ndim == 1:
         audio = audio[np.newaxis, :]
@@ -61,6 +83,7 @@ def _ffmpeg_decode(path: str, sr: int = 44100) -> tuple[np.ndarray, int]:
     proc = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
         capture_output=True,
+        **_NO_WINDOW,
     )
     if proc.returncode != 0 or not proc.stdout:
         raise RuntimeError(proc.stderr.decode(errors="replace").strip() or "Couldn't read this file.")

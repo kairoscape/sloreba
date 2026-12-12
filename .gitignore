@@ -21,3 +21,6 @@ exports/
 .idea/
 .vscode/
 *.swp
+
+# Build logs
+*.log

@@ -1,9 +1,29 @@
 # Slowverb
 
 Make **slowed + reverb**, **bass boosted**, **nightcore** and **8D** versions of your songs on
-Linux. Pick a song, find the sound by ear while it plays, and save it to `~/Music/Slowverb`.
+Linux and Windows. Pick a song, find the sound by ear while it plays, and save it to the
+`Slowverb` folder in your Music folder.
 
-## Install (adds it to your app menu)
+## Install on Windows (adds it to the Start menu)
+
+```powershell
+.\install.ps1
+```
+
+This builds `Slowverb.exe` (PyInstaller, about 2 minutes), copies it to
+`%LOCALAPPDATA%\Programs\Slowverb`, adds **Slowverb** to the Start menu, and adds it to
+"Open with" for audio files (it never becomes the default player). No admin rights needed.
+Run it again after changing the code to update, `.\install.ps1 -Remove` to uninstall (saved
+songs are kept), or `.\install.ps1 -BuildOnly` to only build into `build\dist\Slowverb`.
+
+For development, `.\run.ps1 [song]` runs straight from this folder. The first run of either
+script sets up `.venv` (about 100 MB to download, mostly Qt).
+
+Saved songs go to Windows' own Music folder (which may be `OneDrive\Music`, so OneDrive
+uploads them). Playback uses WASAPI for low delay. `assets\slowverb.ico` is made from the SVG
+with `python tools\make_icon.py`.
+
+## Install on Linux (adds it to your app menu)
 
 ```bash
 ./install.sh
@@ -69,7 +89,8 @@ song ─► speed/pitch ─► headroom ─► bass shelf ─► underwater ─�
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -t .
+.venv/bin/python -m unittest discover -s tests -t .        # Linux
+.venv\Scripts\python -m unittest discover -s tests -t .    # Windows
 ```
 
 These cover the effect chain (headroom, limiter, filters), pitch and length after a slowdown,
@@ -78,8 +99,9 @@ export loudness.
 
 ## Requirements
 
-Python 3.11+, PortAudio (`sudo apt install libportaudio2`), and optionally `ffmpeg` for
-.m4a/.opus files.
+Python 3.11+, and optionally `ffmpeg` for .m4a/.opus files (on Windows:
+`winget install ffmpeg`). On Linux also PortAudio (`sudo apt install libportaudio2`); the
+Windows packages include it.
 
 ## License
 

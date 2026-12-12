@@ -11,6 +11,7 @@ from the old reader to a new one.
 from __future__ import annotations
 
 import collections
+import sys
 import threading
 
 import numpy as np
@@ -21,6 +22,21 @@ from .stream import Reader, song_times, topology
 
 BLOCK = 1024
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
+
+
+def _open_output(sr: int, callback) -> sd.OutputStream:
+    """The sound card. On Windows, WASAPI: low lag, and Windows resamples if the song's rate
+    differs from the speakers' (44.1 vs 48 kHz). The older default (MME) adds a lot of delay."""
+    opts = dict(samplerate=sr, channels=2, dtype="float32", blocksize=BLOCK, latency=0.15, callback=callback)
+    if sys.platform == "win32":
+        try:
+            api = next(a for a in sd.query_hostapis() if "WASAPI" in a["name"])
+            return sd.OutputStream(
+                device=api["default_output_device"], extra_settings=sd.WasapiSettings(auto_convert=True), **opts,
+            )
+        except (StopIteration, sd.PortAudioError, ValueError):
+            pass                                    # no WASAPI device: use the system default
+    return sd.OutputStream(**opts)
 
 
 class Player:
@@ -174,10 +190,7 @@ class Player:
             return
         if self._stream is not None:
             self._stream.close()
-        self._stream = sd.OutputStream(
-            samplerate=sr, channels=2, dtype="float32", blocksize=BLOCK,
-            latency=0.15, callback=self._callback,
-        )
+        self._stream = _open_output(sr, self._callback)
         self._stream.start()
 
     def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ARG002

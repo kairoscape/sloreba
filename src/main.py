@@ -1,6 +1,7 @@
 """Slowverb — entry point.
 
-Run with:  ./run.sh [song]     (or: python -m src.main [song])
+Run with:  ./run.sh [song]  on Linux,  .\run.ps1 [song]  on Windows
+           (or: python -m src.main [song])
 """
 
 from __future__ import annotations
@@ -13,10 +14,17 @@ from PySide6 import QtGui, QtWidgets
 
 from .main_window import MainWindow
 
-ICON = Path(__file__).resolve().parent.parent / "assets" / "slowverb.svg"
+# In Slowverb.exe (PyInstaller) the assets sit next to the unpacked code, not in the repo.
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+ICON = ROOT / "assets" / "slowverb.svg"
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        # Its own taskbar identity, so Windows shows the Slowverb icon and not Python's.
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Kairoscape.Slowverb")
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName("Slowverb")
     app.setDesktopFileName("slowverb")       # matches slowverb.desktop -> right dock icon

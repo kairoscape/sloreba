@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Pre-commit hook: blocks secret files and secret-looking text.
+#
+# Turn on once per clone:   git config core.hooksPath .githooks
+# Claude Code does this at session start (see .claude/settings.json).
+#
+# Never bypass this hook. "git commit --no-verify" is not allowed.
+# If it blocks something that is not a secret, fix the pattern in this file
+# and commit that fix on its own.
+#
+# Works under Git Bash on Windows and under bash 3.2 or newer elsewhere.
+
+set -u
+export LC_ALL=C
+shopt -s nocasematch   # file-name checks ignore upper and lower case
+
+fail=0
+bad_files=""
+
+# ---------------------------------------------------------------------------
+# 1. File names that are secrets
+# ---------------------------------------------------------------------------
+# Takes a file name without its folder. Returns 0 when it must not be committed.
+is_secret_name() {
+  local name="$1"
+  case "$name" in
+    # Example files and public keys are fine.
+    *.example|*.sample|*.template|*.dist|*.pub) return 1 ;;
+  esac
+  case "$name" in
+    .env|.env.*|.envrc|.dev.vars|.dev.vars.*) return 0 ;;
+    *.pem|*.key|*.p12|*.pfx|*.p8|*.ppk) return 0 ;;
+    *.jks|*.keystore|keystore.properties) return 0 ;;
+    google-services.json|GoogleService-Info.plist) return 0 ;;
+    *service-account*.json|*service_account*.json) return 0 ;;
+    *firebase-adminsdk*.json|client_secret*.json) return 0 ;;
+    id_rsa|id_rsa.*|id_dsa|id_dsa.*|id_ecdsa|id_ecdsa.*|id_ed25519|id_ed25519.*) return 0 ;;
+    .netrc|.pypirc|.git-credentials) return 0 ;;
+  esac
+  return 1
+}
+
+# Paths are read NUL-separated, so names with spaces, tabs or other odd
+# characters are checked too.
+while IFS= read -r -d '' path; do
+  if is_secret_name "${path##*/}"; then
+    bad_files="${bad_files}  ${path}"$'\n'
+    fail=1
+  fi
+done < <(git diff --cached --name-only -z --no-renames --diff-filter=ACM)
+
+# ---------------------------------------------------------------------------
+# 2. Secret-looking text in the lines this commit adds
+# ---------------------------------------------------------------------------
+# High-signal patterns only. One pattern per line, joined with "|".
+patterns=""
+add() { patterns="${patterns:+$patterns|}$1"; }
+
+add '-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----'   # PEM, OpenSSH and PGP private keys
+add '"private_key_id"[[:space:]]*:'                    # Google service-account file
+add 'sb_secret_[A-Za-z0-9_-]{10,}'                     # Supabase secret key
+add 'sbp_[0-9a-f]{40}'                                 # Supabase access token
+add '(AKIA|ASIA)[0-9A-Z]{16}'                          # AWS access key id
+add '(sk|rk)_live_[0-9A-Za-z]{10,}'                    # Stripe live secret or restricted key
+add 'whsec_[0-9A-Za-z]{24,}'                           # Stripe webhook secret
+add 'gh[pousr]_[0-9A-Za-z]{36,}'                       # GitHub token
+add 'github_pat_[0-9A-Za-z_]{20,}'                     # GitHub fine-grained token
+add 'glpat-[0-9A-Za-z_-]{20,}'                         # GitLab token
+add 'AIza[0-9A-Za-z_-]{35}'                            # Google API key
+add 'xox[baprs]-[0-9A-Za-z-]{10,}'                     # Slack token
+add 'npm_[0-9A-Za-z]{36}'                              # npm token
+add 'sk-(ant|proj)-[0-9A-Za-z_-]{20,}'                 # AI provider key
+
+# A well-known secret name with a real-looking value after it.
+# An empty value, as in .env.example, is fine.
+names='SERVICE_ROLE_KEY|SUPABASE_SERVICE_KEY|SUPABASE_SECRET_KEY|SUPABASE_ACCESS_TOKEN'
+names="$names|CLOUDFLARE_API_TOKEN|CLOUDFLARE_API_KEY|CF_API_TOKEN"
+names="$names|AWS_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY|DISCORD_TOKEN|JWT_SECRET"
+add "($names)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[A-Za-z0-9_/+-]{20,}"
+
+# One pass over the staged diff. awk labels each added line with its file and
+# line number, grep keeps the lines that match. The matched text is cut away,
+# so a secret is never printed to the screen or into a chat.
+bad_text="$(
+  git -c core.quotePath=false diff --cached --no-renames --diff-filter=ACM \
+      -U0 --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+      -- . ':(exclude).githooks/pre-commit' \
+  | awk '
+      /^diff --git /        { inhunk = 0; next }
+      !inhunk && /^\+\+\+ / { f = substr($0, 5); sub(/\t$/, "", f); sub(/^b\//, "", f); sub(/^"b\//, "\"", f); next }
+      /^@@ /                { inhunk = 1; split($3, a, ","); n = substr(a[1], 2) + 0; next }
+      inhunk && /^\+/       { print f "\t" n "\t" substr($0, 2); n++ }
+    ' \
+  | grep -aE -- "$patterns" \
+  | cut -f1,2 \
+  | head -n 20
+)"
+[ -n "$bad_text" ] && fail=1
+
+# ---------------------------------------------------------------------------
+# 3. Report
+# ---------------------------------------------------------------------------
+[ "$fail" -eq 0 ] && exit 0
+
+{
+  echo "Commit blocked by .githooks/pre-commit"
+  if [ -n "$bad_files" ]; then
+    echo
+    echo "Secret files staged:"
+    printf '%s' "$bad_files"
+  fi
+  if [ -n "$bad_text" ]; then
+    echo
+    echo "Secret-looking text added (the text itself is not shown):"
+    while IFS=$'\t' read -r file line; do
+      printf '  %s (line %s)\n' "$file" "$line"
+    done <<< "$bad_text"
+  fi
+  echo
+  echo "What to do:"
+  echo "  1. Move the secret to a gitignored file or a secret store."
+  echo "  2. Unstage it:  git restore --staged <file>"
+  echo "  3. Commit again."
+  echo "Not a secret? Fix the pattern in .githooks/pre-commit. Do not use --no-verify."
+} >&2
+exit 1

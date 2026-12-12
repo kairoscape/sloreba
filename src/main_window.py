@@ -25,8 +25,8 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .audio_io import (
-    AUDIO_EXTS, EXPORT_DIR, SEARCH_DIRS, Song, export_name, load_audio, render, save_mp3,
-    scan_library, unique_path,
+    AUDIO_EXTS, EXPORT_DIR, SEARCH_DIRS, WINDOWS, Song, export_name, load_audio, pretty_dir,
+    render, save_mp3, scan_library, unique_path,
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .player import Player
@@ -156,7 +156,7 @@ class LibraryDialog(QtWidgets.QDialog):
         current = self.list.currentItem().data(QtCore.Qt.ItemDataRole.UserRole) if self.list.currentItem() else None
         self.list.clear()
         if not songs:
-            where = " and ".join(str(d).replace(str(Path.home()), "~") for d in SEARCH_DIRS)
+            where = " and ".join(pretty_dir(d) for d in SEARCH_DIRS)
             self.message.setText(f"No songs found in {where}.\nUse “Browse files…” to pick one anywhere.")
             self.stack.setCurrentWidget(self.message)
             return
@@ -771,7 +771,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.save_stack.setCurrentIndex(0)
             return
         self._saved_path = path
-        folder = str(path.parent).replace(str(Path.home()), "~")
+        folder = pretty_dir(path.parent)
         self.done_label.setText(f"Saved to {folder}\n{path.name}")
         self.save_stack.setCurrentIndex(2)
 
@@ -783,6 +783,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._saved_path is None:
             return
         # Ask the file manager to highlight the file; fall back to opening the folder.
+        if WINDOWS:
+            proc = QtCore.QProcess()
+            proc.setProgram("explorer.exe")
+            proc.setNativeArguments(f'/select,"{self._saved_path}"')   # Explorer wants exactly this form
+            if not proc.startDetached():
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._saved_path.parent)))
+            return
         bus = QtCore.QProcess()
         ok = bus.startDetached("dbus-send", [
             "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",
