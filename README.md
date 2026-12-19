@@ -47,7 +47,8 @@ For development, `./run.sh [song]` runs straight from this folder.
   - Songs play one after another in track order (2 before 10, CD1 before CD2), the next one
     decoded ahead so it starts without a gap. Unreadable files are skipped.
   - ⏮ / ⏭ beside the play button (or P / N). ⏮ a few seconds into a song restarts it.
-  - "3 of 12" on the right opens the track list; pick any song to jump to it.
+  - A sidebar lists the album you're in, with the playing song marked; click any song to play it.
+    Opening a single song puts the songs from its folder in the sidebar too.
 - **The sound carries on.** Whatever speed, reverb, bass, pitch and effects you set stays on for
   the next song and the one after, and is remembered when you close and reopen Slowverb. Change it
   any time; the new sound is what plays from then on. Moments are the exception: they belong to
@@ -70,6 +71,8 @@ For development, `./run.sh [song]` runs straight from this folder.
   (save to `D:\My Music\Music\Slowverb` and `D:\My Music\Music` is listed too). Songs that are
   only in OneDrive are listed by name without being downloaded. You can also browse to any file,
   drag a file onto the window, or open one from the file manager.
+- **Light and dark mode:** follows Windows' setting until you pick one with the link at the bottom
+  of the sidebar; the choice is remembered.
 - **Keys:** Space play/pause · ←/→ jump 5 s · Ctrl+O choose song · Ctrl+Shift+O play a folder · N/P next/previous song · Ctrl+S save ·
   Delete removes the selected moment · Esc deselects it.
 

@@ -19,6 +19,7 @@ from .dsp import Params
 _KEY_SAVE_DIR = "save/folder"
 _KEY_SOUND = "sound/last"
 _KEY_LAST_FOLDER = "play/last_folder"
+_KEY_THEME = "look/theme"
 
 
 def _store() -> QSettings:
@@ -84,4 +85,15 @@ def last_folder() -> str:
 def set_last_folder(folder: str) -> None:
     s = _store()
     s.setValue(_KEY_LAST_FOLDER, folder)
+    s.sync()
+
+
+def theme_name() -> str:
+    """"light", "dark", or "" to follow Windows' own setting."""
+    return _store().value(_KEY_THEME, "", str)
+
+
+def set_theme_name(name: str) -> None:
+    s = _store()
+    s.setValue(_KEY_THEME, name)
     s.sync()

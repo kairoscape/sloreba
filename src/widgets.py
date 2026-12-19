@@ -5,88 +5,123 @@ from __future__ import annotations
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-BG = "#131118"
-SURFACE = "#1d1a24"
-SURFACE_HI = "#2a2633"
-TEXT = "#efeaf6"
-MUTED = "#9d95ab"
-ACCENT = "#b98bff"
-ACCENT_TEXT = "#170d26"
-ERROR = "#ff8a8a"
+# Two palettes; C is the one in use. Painted widgets read C when they draw, so switching
+# theme (set_theme) and repainting changes everything at once.
+DARK = {
+    "bg": "#131118", "surface": "#1d1a24", "surface_hi": "#2a2633", "text": "#efeaf6",
+    "muted": "#9d95ab", "accent": "#b98bff", "accent_text": "#170d26", "error": "#ff8a8a",
+    "hover": "#353041", "disabled_text": "#5f5869", "primary_hover": "#c9a3ff",
+    "primary_disabled_bg": "#3a3347", "primary_disabled_text": "#7d7489", "link_hover": "#d4b8ff",
+    "line": "#3b3546", "chip_on_bg": "#3a2c55", "chip_on_text": "#e6d6ff",
+    "handle": "#efeaf6", "handle_border": "#efeaf6", "handle_hover": "#ffffff",
+    "play": "#efeaf6", "play_hover": "#ffffff", "off": "#4a4455", "wave_rest": "#4a4357",
+    "lane_hint": "#6f677c", "ring": "#ffffff", "playing_bg": "#2a2238",
+}
+LIGHT = {
+    "bg": "#f5f3f9", "surface": "#ffffff", "surface_hi": "#ebe7f2", "text": "#1d1826",
+    "muted": "#6b6379", "accent": "#7445e8", "accent_text": "#ffffff", "error": "#c23636",
+    "hover": "#e0daea", "disabled_text": "#a9a2b6", "primary_hover": "#6234d6",
+    "primary_disabled_bg": "#e4dfee", "primary_disabled_text": "#a39cb0", "link_hover": "#5528c4",
+    "line": "#d8d2e2", "chip_on_bg": "#ece3ff", "chip_on_text": "#3d1d94",
+    "handle": "#ffffff", "handle_border": "#bdb4cb", "handle_hover": "#f1ecfa",
+    "play": "#1d1826", "play_hover": "#3a3148", "off": "#c9c2d4", "wave_rest": "#cdc6d8",
+    "lane_hint": "#9890a6", "ring": "#1d1826", "playing_bg": "#ece3ff",
+}
+C: dict = dict(DARK)
 
-STYLE = f"""
-QWidget {{ color: {TEXT}; font-size: 14px; }}
-QMainWindow, QDialog, QMessageBox, QScrollArea, QWidget#page {{ background: {BG}; border: none; }}
-QFrame#card {{ background: {SURFACE}; border-radius: 18px; }}
+
+def set_theme(name: str) -> str:
+    """Switch to "light" or "dark"; returns the stylesheet to apply."""
+    C.clear()
+    C.update(LIGHT if name == "light" else DARK)
+    return make_style(C)
+
+
+def make_style(c: dict) -> str:
+    return f"""
+QWidget {{ color: {c['text']}; font-size: 14px; }}
+QMainWindow, QDialog, QMessageBox, QScrollArea, QWidget#page {{ background: {c['bg']}; border: none; }}
+QFrame#card {{ background: {c['surface']}; border-radius: 18px; }}
 QLabel[role="title"] {{ font-size: 22px; font-weight: 600; }}
-QLabel[role="section"] {{ color: {MUTED}; font-size: 13px; font-weight: 600; letter-spacing: 0.5px; }}
-QLabel[role="muted"] {{ color: {MUTED}; }}
-QLabel[role="error"] {{ color: {ERROR}; }}
+QLabel[role="section"] {{ color: {c['muted']}; font-size: 13px; font-weight: 600; letter-spacing: 0.5px; }}
+QLabel[role="muted"] {{ color: {c['muted']}; }}
+QLabel[role="error"] {{ color: {c['error']}; }}
 
 QPushButton {{
-    background: {SURFACE_HI}; border: none; border-radius: 10px; padding: 9px 16px;
+    background: {c['surface_hi']}; border: none; border-radius: 10px; padding: 9px 16px;
 }}
-QPushButton:hover {{ background: #353041; }}
-QPushButton:disabled {{ color: #5f5869; background: {SURFACE}; }}
+QPushButton:hover {{ background: {c['hover']}; }}
+QPushButton:disabled {{ color: {c['disabled_text']}; background: {c['surface']}; }}
 QPushButton[kind="primary"] {{
-    background: {ACCENT}; color: {ACCENT_TEXT}; font-weight: 600; font-size: 15px;
+    background: {c['accent']}; color: {c['accent_text']}; font-weight: 600; font-size: 15px;
     border-radius: 14px; padding: 14px 20px;
 }}
-QPushButton[kind="primary"]:hover {{ background: #c9a3ff; }}
-QPushButton[kind="primary"]:disabled {{ background: #3a3347; color: #7d7489; }}
-QPushButton[kind="link"] {{ background: transparent; color: {ACCENT}; padding: 4px 2px; }}
-QPushButton[kind="link"]:hover {{ color: #d4b8ff; }}
+QPushButton[kind="primary"]:hover {{ background: {c['primary_hover']}; }}
+QPushButton[kind="primary"]:disabled {{ background: {c['primary_disabled_bg']}; color: {c['primary_disabled_text']}; }}
+QPushButton[kind="link"] {{ background: transparent; color: {c['accent']}; padding: 4px 2px; }}
+QPushButton[kind="link"]:hover {{ color: {c['link_hover']}; }}
 QPushButton[kind="chip"] {{
-    background: transparent; border: 1px solid #3b3546; border-radius: 16px; padding: 7px 14px;
+    background: transparent; border: 1px solid {c['line']}; border-radius: 16px; padding: 7px 14px;
 }}
-QPushButton[kind="chip"]:hover {{ background: {SURFACE_HI}; }}
+QPushButton[kind="chip"]:hover {{ background: {c['surface_hi']}; }}
 QPushButton[kind="chip"]:checked {{
-    background: #3a2c55; border-color: {ACCENT}; color: #e6d6ff;
+    background: {c['chip_on_bg']}; border-color: {c['accent']}; color: {c['chip_on_text']};
 }}
 
-QSlider::groove:horizontal {{ height: 4px; background: #3b3546; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::groove:horizontal {{ height: 4px; background: {c['line']}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c['accent']}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
-    background: {TEXT}; width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
+    background: {c['handle']}; border: 1px solid {c['handle_border']}; width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
 }}
-QSlider::handle:horizontal:hover {{ background: #ffffff; }}
+QSlider::handle:horizontal:hover {{ background: {c['handle_hover']}; }}
 QSlider:focus {{ outline: none; }}
 
 QCheckBox {{ spacing: 10px; background: transparent; }}
-QCheckBox::indicator {{ width: 40px; height: 22px; border-radius: 11px; background: #3b3546; }}
-QCheckBox::indicator:checked {{ background: {ACCENT}; }}
+QCheckBox::indicator {{ width: 40px; height: 22px; border-radius: 11px; background: {c['line']}; }}
+QCheckBox::indicator:checked {{ background: {c['accent']}; }}
 
-QToolButton {{ background: transparent; border: none; color: {MUTED}; padding: 6px 0; font-size: 14px; }}
-QToolButton:hover {{ color: {TEXT}; }}
+QToolButton {{ background: transparent; border: none; color: {c['muted']}; padding: 6px 0; font-size: 14px; }}
+QToolButton:hover {{ color: {c['text']}; }}
 
-QProgressBar {{ background: #3b3546; border: none; border-radius: 4px; height: 8px; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+QProgressBar {{ background: {c['line']}; border: none; border-radius: 4px; height: 8px; }}
+QProgressBar::chunk {{ background: {c['accent']}; border-radius: 4px; }}
 
 QLineEdit {{
-    background: {SURFACE_HI}; border: 1px solid transparent; border-radius: 10px; padding: 9px 12px;
+    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 10px; padding: 9px 12px;
 }}
-QLineEdit:focus {{ border-color: {ACCENT}; }}
+QLineEdit:focus {{ border-color: {c['accent']}; }}
 QDoubleSpinBox, QComboBox {{
-    background: {SURFACE_HI}; border: 1px solid transparent; border-radius: 10px; padding: 7px 10px;
+    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 10px; padding: 7px 10px;
 }}
-QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
+QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {SURFACE_HI}; selection-background-color: #3a2c55; border: none; }}
-QMenu {{ background: {SURFACE_HI}; border: 1px solid #3b3546; border-radius: 10px; padding: 6px; }}
+QComboBox QAbstractItemView {{ background: {c['surface_hi']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
+QMenu {{ background: {c['surface_hi']}; border: 1px solid {c['line']}; border-radius: 10px; padding: 6px; }}
 QMenu::item {{ padding: 8px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: #3a2c55; }}
-QFrame#editor {{ background: {SURFACE_HI}; border-radius: 14px; }}
+QMenu::item:selected {{ background: {c['chip_on_bg']}; }}
+QFrame#editor {{ background: {c['surface_hi']}; border-radius: 14px; }}
 QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{
-    background: {BG}; padding: 6px 8px;
+    background: {c['bg']}; padding: 6px 8px;
 }}
-QListWidget {{ background: {BG}; border: none; outline: none; }}
+QListWidget {{ background: {c['bg']}; border: none; outline: none; }}
 QListWidget::item {{ border-radius: 10px; }}
-QListWidget::item:hover {{ background: {SURFACE}; }}
-QListWidget::item:selected {{ background: #3a2c55; color: {TEXT}; }}
+QListWidget::item:hover {{ background: {c['surface']}; }}
+QListWidget::item:selected {{ background: {c['chip_on_bg']}; color: {c['text']}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: #3b3546; border-radius: 5px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QFrame#sidebar {{ background: {c['surface']}; border: none; }}
+QLabel[role="album"] {{ font-size: 17px; font-weight: 600; }}
+QListWidget#tracks {{ background: transparent; }}
+QListWidget#tracks::item {{ border-radius: 8px; }}
+QListWidget#tracks::item:hover {{ background: {c['surface_hi']}; }}
+QListWidget#tracks::item:selected {{ background: {c['playing_bg']}; }}
 """
+
+
+def current_style() -> str:
+    return make_style(C)
+
 
 
 def set_role(widget: QtWidgets.QWidget, prop: str, value: str) -> QtWidgets.QWidget:
@@ -105,7 +140,7 @@ class Toggle(QtWidgets.QCheckBox):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QColor(ACCENT_TEXT if self.isChecked() else TEXT))
+        p.setBrush(QtGui.QColor(C["accent_text"] if self.isChecked() else C["text"]))
         d = r.height() - 6
         x = r.right() - d - 3 if self.isChecked() else r.left() + 3
         p.drawEllipse(QtCore.QRectF(x, r.top() + 3, d, d))
@@ -132,12 +167,12 @@ class PlayButton(QtWidgets.QAbstractButton):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
-        base = QtGui.QColor(TEXT if self.isEnabled() else "#4a4455")
+        base = QtGui.QColor(C["play"] if self.isEnabled() else C["off"])
         if self.isEnabled() and self.underMouse():
-            base = QtGui.QColor("#ffffff")
+            base = QtGui.QColor(C["play_hover"])
         p.setBrush(base)
         p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
-        p.setBrush(QtGui.QColor(BG))
+        p.setBrush(QtGui.QColor(C["bg"]))
         c = QtCore.QPointF(self.width() / 2, self.height() / 2)
         if self.playing:
             for dx in (-7, 3):
@@ -174,9 +209,9 @@ class SkipButton(QtWidgets.QAbstractButton):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         if self.isEnabled() and self.underMouse():
-            p.setBrush(QtGui.QColor(SURFACE_HI))
+            p.setBrush(QtGui.QColor(C["surface_hi"]))
             p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
-        p.setBrush(QtGui.QColor(TEXT if self.isEnabled() else "#4a4455"))
+        p.setBrush(QtGui.QColor(C["text"] if self.isEnabled() else C["off"]))
         c = QtCore.QPointF(self.width() / 2, self.height() / 2)
         s = 1 if self.forward else -1               # mirror for "previous"
         p.drawPolygon(QtGui.QPolygonF([
@@ -234,7 +269,7 @@ class Waveform(QtWidgets.QWidget):
         w, h = self.width(), self.height()
         n = len(self._peaks)
         if n == 0:
-            p.setBrush(QtGui.QColor("#3b3546"))
+            p.setBrush(QtGui.QColor(C["line"]))
             p.drawRoundedRect(QtCore.QRectF(0, h / 2 - 1, w, 2), 1, 1)
             return
         for f0, f1, color in self._bands:
@@ -244,8 +279,8 @@ class Waveform(QtWidgets.QWidget):
             p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
         step = w / n
         bar = max(1.5, step * 0.6)
-        played = QtGui.QColor(ACCENT)
-        rest = QtGui.QColor("#4a4357")
+        played = QtGui.QColor(C["accent"])
+        rest = QtGui.QColor(C["wave_rest"])
         for i, v in enumerate(self._peaks):
             bh = max(3.0, (0.12 + 0.88 * float(v)) * h)
             x = i * step + (step - bar) / 2
@@ -481,7 +516,7 @@ class MomentLane(QtWidgets.QWidget):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         if not self.moments:
-            p.setPen(QtGui.QColor("#6f677c"))
+            p.setPen(QtGui.QColor(C["lane_hint"]))
             p.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter,
                        "Effects on part of the song show up here")
             return
@@ -491,10 +526,10 @@ class MomentLane(QtWidgets.QWidget):
         for i in order:
             m = self.moments[i]
             r = self._rect(i)
-            color = QtGui.QColor(self.colors.get(m.effect, ACCENT))
+            color = QtGui.QColor(self.colors.get(m.effect, C["accent"]))
             if i != self.current:
                 color.setAlpha(170)
-            p.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 2) if i == self.current else QtCore.Qt.PenStyle.NoPen)
+            p.setPen(QtGui.QPen(QtGui.QColor(C["ring"]), 2) if i == self.current else QtCore.Qt.PenStyle.NoPen)
             p.setBrush(color)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 7, 7)
             label = self.labels.get(m.effect, m.effect)
@@ -503,7 +538,7 @@ class MomentLane(QtWidgets.QWidget):
                 p.setPen(QtGui.QColor("#120f18"))
                 p.drawText(r.adjusted(8, 0, -4, 0), QtCore.Qt.AlignmentFlag.AlignVCenter, label)
             else:                                   # too short: name it beside the bar
-                p.setPen(QtGui.QColor(self.colors.get(m.effect, ACCENT)))
+                p.setPen(QtGui.QColor(self.colors.get(m.effect, C["accent"])))
                 room = self.width() - r.right() - 6
                 if room >= fm.horizontalAdvance(label):
                     p.drawText(QtCore.QRectF(r.right() + 6, r.top(), room, r.height()),

@@ -18,6 +18,7 @@ SCREEN CONTRACT
 from __future__ import annotations
 
 import os
+import re
 import traceback
 from dataclasses import replace
 from pathlib import Path
@@ -32,11 +33,12 @@ from .audio_io import (
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .player import Player
 from .settings import (
-    last_folder, last_sound, save_dir, set_last_folder, set_last_sound, set_save_dir,
+    last_folder, last_sound, save_dir, set_last_folder, set_last_sound, set_save_dir, set_theme_name,
+    theme_name,
 )
 from .widgets import (
-    MUTED, STYLE, TEXT, FlowLayout, MomentLane, PlayButton, SkipButton, SliderRow, TimeEdit, Toggle,
-    Waveform, set_role,
+    C, FlowLayout, MomentLane, PlayButton, SkipButton, SliderRow, TimeEdit, Toggle,
+    Waveform, current_style, set_role, set_theme,
 )
 
 NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
@@ -87,7 +89,7 @@ class SongDelegate(QtWidgets.QStyledItemDelegate):
         painter.save()
         f = QtGui.QFont(opt.font)
         painter.setFont(f)
-        painter.setPen(QtGui.QColor(TEXT))
+        painter.setPen(QtGui.QColor(C["text"]))
         fm = QtGui.QFontMetrics(f)
         painter.drawText(r, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop,
                          fm.elidedText(title, QtCore.Qt.TextElideMode.ElideRight, r.width()))
@@ -96,7 +98,7 @@ class SongDelegate(QtWidgets.QStyledItemDelegate):
         else:
             f.setPointSizeF(f.pointSizeF() * 0.88)
         painter.setFont(f)
-        painter.setPen(QtGui.QColor(MUTED))
+        painter.setPen(QtGui.QColor(C["muted"]))
         painter.drawText(r, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignBottom,
                          QtGui.QFontMetrics(f).elidedText(meta, QtCore.Qt.TextElideMode.ElideRight, r.width()))
         painter.restore()
@@ -229,32 +231,44 @@ def ask_folder(parent) -> str:
     return QtWidgets.QFileDialog.getExistingDirectory(parent, "Play a folder", start)
 
 
-class QueueDialog(QtWidgets.QDialog):
-    """The songs in the open folder. Pick one to play it; the sound stays as it is."""
+class TrackDelegate(QtWidgets.QStyledItemDelegate):
+    """A sidebar row: track number (or a play mark on the song playing) and the song name."""
 
-    def __init__(self, songs: list[str], current: int, folder: str, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(os.path.basename(folder.rstrip("\\/")) or "Playing")
-        self.resize(460, 560)
-        self.chosen: int | None = None
-        lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(20, 20, 20, 20)
-        self.list = QtWidgets.QListWidget()
-        self.list.setItemDelegate(SongDelegate(self.list))
-        for i, path in enumerate(songs):
-            item = QtWidgets.QListWidgetItem(Path(path).stem)
-            item.setData(META_ROLE, "Playing now" if i == current else f"{i + 1}")
-            item.setToolTip(path)
-            self.list.addItem(item)
-        self.list.setCurrentRow(max(current, 0))
-        self.list.scrollToItem(self.list.currentItem(), QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter)
-        self.list.itemActivated.connect(self._pick)
-        self.list.itemDoubleClicked.connect(self._pick)
-        lay.addWidget(self.list)
+    def paint(self, painter, option, index) -> None:
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        title, playing = opt.text, bool(index.data(PLAYING_ROLE))
+        opt.text = ""
+        opt.widget.style().drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        r = opt.rect.adjusted(10, 0, -10, 0)
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        if playing:
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(C["accent"]))
+            cy = r.center().y()
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(r.left() + 4, cy - 5),
+                                                 QtCore.QPointF(r.left() + 4, cy + 5),
+                                                 QtCore.QPointF(r.left() + 12, cy)]))
+        else:
+            painter.setPen(QtGui.QColor(C["muted"]))
+            painter.drawText(QtCore.QRect(r.left(), r.top(), 24, r.height()),
+                             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                             str(index.row() + 1))
+        f = QtGui.QFont(opt.font)
+        f.setBold(playing)
+        painter.setFont(f)
+        painter.setPen(QtGui.QColor(C["accent"] if playing else C["text"]))
+        tr = r.adjusted(30, 0, 0, 0)
+        painter.drawText(tr, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                         QtGui.QFontMetrics(f).elidedText(title, QtCore.Qt.TextElideMode.ElideRight, tr.width()))
+        painter.restore()
 
-    def _pick(self, item) -> None:
-        self.chosen = self.list.row(item)
-        self.accept()
+    def sizeHint(self, option, index):
+        return QtCore.QSize(180, QtGui.QFontMetrics(option.font).height() + 18)
+
+
+PLAYING_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
 
 
 # --- main window ---------------------------------------------------------------------------
@@ -262,9 +276,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, open_path: str | None = None) -> None:
         super().__init__()
         self.setWindowTitle("Slowverb")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(set_theme(self._effective_theme()))
         self.setAcceptDrops(True)
-        self.resize(600, 800)
+        self.resize(900, 800)
         self.setMinimumWidth(460)
 
         self.player = Player()
@@ -281,6 +295,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._prefetch: Worker | None = None
         self._prefetched: tuple | None = None
         self._waiting_for: str | None = None
+        self._listed: tuple | None = None
         self._audio: np.ndarray | None = None
         self._sr = 44100
         self._title = ""
@@ -320,7 +335,13 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QtWidgets.QWidget(objectName="page")
         scroll.setWidget(page)
-        self.setCentralWidget(scroll)
+        central = QtWidgets.QWidget(objectName="page")
+        split = QtWidgets.QHBoxLayout(central)
+        split.setContentsMargins(0, 0, 0, 0)
+        split.setSpacing(0)
+        split.addWidget(self._build_sidebar())
+        split.addWidget(scroll, 1)
+        self.setCentralWidget(central)
         root = QtWidgets.QVBoxLayout(page)
         root.setContentsMargins(24, 24, 24, 24)
         root.setSpacing(0)
@@ -421,10 +442,6 @@ class MainWindow(QtWidgets.QMainWindow):
         center.addWidget(self.play_btn)
         center.addWidget(self.next_btn)
         transport.addLayout(center, 0, 1)
-        self.queue_btn = set_role(QtWidgets.QPushButton(), "kind", "link")
-        self.queue_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self.queue_btn.clicked.connect(self._show_queue)
-        transport.addWidget(self.queue_btn, 0, 2, QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         ll.addLayout(transport)
         ll.addWidget(self._build_moment_editor())
         self.song_stack.addWidget(loaded)
@@ -578,6 +595,74 @@ class MainWindow(QtWidgets.QMainWindow):
         self._saved_path: Path | None = None
         root.addWidget(self.save_stack)
 
+    def _build_sidebar(self) -> QtWidgets.QWidget:
+        """The album you're in: every song, the one playing marked. Click one to play it."""
+        self.sidebar = QtWidgets.QFrame(objectName="sidebar")
+        self.sidebar.setFixedWidth(260)
+        lay = QtWidgets.QVBoxLayout(self.sidebar)
+        lay.setContentsMargins(14, 22, 10, 14)
+        lay.setSpacing(2)
+        self.album_label = set_role(QtWidgets.QLabel(), "role", "album")
+        self.album_label.setContentsMargins(10, 0, 0, 0)
+        self.count_label = set_role(QtWidgets.QLabel(), "role", "muted")
+        self.count_label.setContentsMargins(10, 0, 0, 0)
+        lay.addWidget(self.album_label)
+        lay.addWidget(self.count_label)
+        lay.addSpacing(12)
+        self.tracks = QtWidgets.QListWidget(objectName="tracks")
+        self.tracks.setItemDelegate(TrackDelegate(self.tracks))
+        self.tracks.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tracks.itemClicked.connect(lambda item: self._pick_track(self.tracks.row(item)))
+        self.tracks.itemActivated.connect(lambda item: self._pick_track(self.tracks.row(item)))
+        lay.addWidget(self.tracks, 1)
+        foot = QtWidgets.QHBoxLayout()
+        for text, fn in (("Open folder", self._choose_folder), ("", self._toggle_theme)):
+            b = set_role(QtWidgets.QPushButton(text), "kind", "link")
+            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(fn)
+            foot.addWidget(b)
+            if not text:
+                self.theme_btn = b
+            else:
+                foot.addStretch(1)
+        lay.addLayout(foot)
+        self._label_theme_button()
+        self.sidebar.hide()
+        return self.sidebar
+
+    def _pick_track(self, row: int) -> None:
+        if row != self._index:
+            self._play_at(row)
+
+    # --- light / dark ----------------------------------------------------------------------
+    def _effective_theme(self) -> str:
+        """The saved choice, or Windows' own light/dark setting until one is made."""
+        name = theme_name()
+        if name in ("light", "dark"):
+            return name
+        scheme = QtGui.QGuiApplication.styleHints().colorScheme()
+        return "light" if scheme == QtCore.Qt.ColorScheme.Light else "dark"
+
+    def _toggle_theme(self) -> None:
+        name = "dark" if self._effective_theme() == "light" else "light"
+        set_theme_name(name)
+        self._apply_theme(name)
+
+    def _apply_theme(self, name: str) -> None:
+        self.setStyleSheet(set_theme(name))
+        _title_bar_dark(self, name == "dark")
+        self._label_theme_button()
+        for w in self.findChildren(QtWidgets.QWidget):
+            w.update()                                # hand-drawn parts read the new colours
+
+    def _label_theme_button(self) -> None:
+        if hasattr(self, "theme_btn"):
+            self.theme_btn.setText("Dark mode" if self._effective_theme() == "light" else "Light mode")
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        _title_bar_dark(self, self._effective_theme() == "dark")
+
     def _build_moment_editor(self) -> QtWidgets.QWidget:
         """Timing for the selected moment. Times shown are as heard (after slowing down)."""
         box = QtWidgets.QFrame(objectName="editor")
@@ -650,13 +735,14 @@ class MainWindow(QtWidgets.QMainWindow):
         has_song = state == "loaded" or self._audio is not None
         self.controls.setVisible(has_song)       # first launch: one clear starting action
         self._root.setStretch(0, 0 if has_song else 1)
+        self.sidebar.setVisible(bool(self._queue) and has_song)
         self.save_stack.setVisible(has_song)
         if self.save_stack.currentIndex() == 0:
             self.save_btn.setEnabled(has_song)
 
     def _choose_song(self) -> None:
         dlg = LibraryDialog(self)
-        dlg.setStyleSheet(STYLE)
+        dlg.setStyleSheet(current_style())
         if dlg.exec() and dlg.chosen:
             self._open(dlg.chosen)
 
@@ -676,7 +762,16 @@ class MainWindow(QtWidgets.QMainWindow):
             set_last_folder(path)
             self._set_queue(songs, path)
         else:
-            self._set_queue([path], os.path.dirname(path))
+            # A single song: its album (the songs in its folder) goes in the sidebar.
+            folder = os.path.dirname(path)
+            songs = folder_songs(folder, recursive=False)
+            norm = [os.path.normcase(os.path.abspath(x)) for x in songs]
+            key = os.path.normcase(os.path.abspath(path))
+            if key not in norm:
+                songs, norm = [path], [key]
+            self._set_queue(songs, folder)
+            self._play_at(norm.index(key))
+            return
         self._play_at(0)
 
     def _set_queue(self, songs: list[str], folder: str) -> None:
@@ -746,21 +841,30 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._play_at(self._index - 1)
 
-    def _show_queue(self) -> None:
-        dlg = QueueDialog(self._queue, self._index, self._queue_folder, self)
-        dlg.setStyleSheet(STYLE)
-        if dlg.exec() and dlg.chosen is not None:
-            self._play_at(dlg.chosen)
-
     def _sync_queue(self) -> None:
         many = len(self._queue) > 1
         self.prev_btn.setVisible(many)
         self.next_btn.setVisible(many)
-        self.queue_btn.setVisible(many)
-        if many:
-            self.queue_btn.setText(f"{self._index + 1} of {len(self._queue)}")
-            self.queue_btn.setToolTip(f"{pretty_dir(self._queue_folder)}: see all songs")
-            self.next_btn.setEnabled(self._index + 1 < len(self._queue))
+        self.next_btn.setEnabled(self._index + 1 < len(self._queue))
+        # Sidebar: rebuild the list only when the album changed; otherwise just move the mark.
+        if self._listed != (self._queue_folder, len(self._queue)):
+            self._listed = (self._queue_folder, len(self._queue))
+            self.tracks.clear()
+            for path in self._queue:
+                # "03 - Song" shows as "Song": the row already has its number.
+                name = re.sub(r"^\s*\d{1,3}\s*[-._)]?\s+", "", Path(path).stem) or Path(path).stem
+                item = QtWidgets.QListWidgetItem(name)
+                item.setToolTip(path)
+                self.tracks.addItem(item)
+            name = os.path.basename(self._queue_folder.rstrip("\\/")) or self._queue_folder
+            self.album_label.setText(name)
+            self.album_label.setToolTip(self._queue_folder)
+            self.count_label.setText(f"{len(self._queue)} song{'s' if len(self._queue) != 1 else ''}")
+        for i in range(self.tracks.count()):
+            self.tracks.item(i).setData(PLAYING_ROLE, i == self._index)
+        if 0 <= self._index < self.tracks.count():
+            self.tracks.setCurrentRow(self._index)
+            self.tracks.scrollToItem(self.tracks.item(self._index))
 
     def _on_loaded(self, result) -> None:
         path, audio, sr, (title, artist) = result
@@ -1052,3 +1156,17 @@ def _read_tags(path: str) -> tuple[str, str | None]:
         pass
     title = (title or "").strip() or Path(path).stem.strip() or "Untitled"
     return title, (artist or "").strip() or None
+
+
+def _title_bar_dark(window: QtWidgets.QWidget, dark: bool) -> None:
+    """Match the Windows title bar to the theme (it follows the system setting otherwise)."""
+    if not WINDOWS:
+        return
+    try:
+        import ctypes
+
+        value = ctypes.c_int(1 if dark else 0)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(int(window.winId())), 20, ctypes.byref(value), ctypes.sizeof(value))
+    except (OSError, AttributeError):
+        pass

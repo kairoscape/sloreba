@@ -146,12 +146,12 @@ def _natural_key(path: Path, root: Path) -> list:
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", rel)]
 
 
-def folder_songs(folder: str | Path) -> list[str]:
-    """Every audio file in a folder and its subfolders, in track order. Hidden folders are skipped."""
+def folder_songs(folder: str | Path, recursive: bool = True) -> list[str]:
+    """Every audio file in a folder (and its subfolders), in track order. Hidden ones are skipped."""
     root = Path(folder)
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")] if recursive else []
         found += [Path(dirpath) / n for n in filenames
                   if Path(n).suffix.lower() in AUDIO_EXTS and not n.startswith(".")]
     found.sort(key=lambda p: _natural_key(p, root))
