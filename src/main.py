@@ -20,6 +20,7 @@ ICON = ROOT / "assets" / "slowverb.svg"
 
 
 def main() -> int:
+    _log_without_console()
     if sys.platform == "win32":
         # Its own taskbar identity, so Windows shows the Slowverb icon and not Python's.
         import ctypes
@@ -35,9 +36,42 @@ def main() -> int:
     code = app.exec()
     # Skip interpreter teardown: the audio thread and native libs are already shut down, and
     # a normal exit only prints noise from the Rubber Band bindings.
-    sys.stdout.flush()
-    sys.stderr.flush()
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:                       # None in Slowverb.exe if the log failed
+            stream.flush()
+    # os._exit skips Python's atexit, which is where sounddevice shuts PortAudio down: do it
+    # here so the sound card is released properly.
+    import sounddevice as sd
+
+    sd._terminate()
+    if sys.platform == "win32":
+        # On Windows os._exit still runs every native library's unload code, and one of them
+        # (with its thread still alive) crashes there now and then: exit code 0xC0000005.
+        # Everything is saved and flushed by now, so end the process without that step.
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wintypes.HANDLE           # 64-bit handle, not an int
+        k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        k32.TerminateProcess(k32.GetCurrentProcess(), code & 0xFFFFFFFF)
     os._exit(code)
+
+
+def _log_without_console() -> None:
+    """Slowverb.exe has no console, so Python's stdout/stderr are None: anything printed (error
+    reports included) would be lost. Send it to a log file instead, fresh on every start:
+    %LOCALAPPDATA%\\Kairoscape\\Slowverb\\slowverb.log"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        folder = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Kairoscape" / "Slowverb"
+        folder.mkdir(parents=True, exist_ok=True)
+        log = open(folder / "slowverb.log", "w", encoding="utf-8", buffering=1)  # noqa: SIM115
+    except OSError:
+        return
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
 
 
 if __name__ == "__main__":

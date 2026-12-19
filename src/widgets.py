@@ -157,6 +157,43 @@ class PlayButton(QtWidgets.QAbstractButton):
         self.update()
 
 
+class SkipButton(QtWidgets.QAbstractButton):
+    """Previous / next song: a bar and a triangle, drawn so it looks the same everywhere."""
+
+    def __init__(self, forward: bool, parent=None) -> None:
+        super().__init__(parent)
+        self.forward = forward
+        self.setFixedSize(44, 44)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.setAccessibleName("Next song" if forward else "Previous song")
+        self.setToolTip("Next song (N)" if forward else "Previous song (P)")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        if self.isEnabled() and self.underMouse():
+            p.setBrush(QtGui.QColor(SURFACE_HI))
+            p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
+        p.setBrush(QtGui.QColor(TEXT if self.isEnabled() else "#4a4455"))
+        c = QtCore.QPointF(self.width() / 2, self.height() / 2)
+        s = 1 if self.forward else -1               # mirror for "previous"
+        p.drawPolygon(QtGui.QPolygonF([
+            QtCore.QPointF(c.x() - 6 * s, c.y() - 8),
+            QtCore.QPointF(c.x() - 6 * s, c.y() + 8),
+            QtCore.QPointF(c.x() + 5 * s, c.y()),
+        ]))
+        bar_x = c.x() + 5 * s - (0 if self.forward else 2.5)
+        p.drawRoundedRect(QtCore.QRectF(bar_x, c.y() - 8, 2.5, 16), 1, 1)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+
 class Waveform(QtWidgets.QWidget):
     """Song overview with a playhead. Click or drag to jump."""
 

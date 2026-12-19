@@ -32,7 +32,7 @@ function Remove-OpenWith {
         $key = "$Classes\$ext\OpenWithProgids"
         if (Test-Path $key) { Remove-ItemProperty $key -Name $ProgId -ErrorAction SilentlyContinue }
     }
-    foreach ($key in "$Classes\$ProgId", "$Classes\Applications\Slowverb.exe") {
+    foreach ($key in "$Classes\$ProgId", "$Classes\Applications\Slowverb.exe", "$Classes\Directory\shell\Slowverb") {
         if (Test-Path $key) { Remove-Item $key -Recurse -Force }
     }
 }
@@ -106,8 +106,14 @@ foreach ($ext in $Exts) {
     New-ItemProperty "$Classes\$ext\OpenWithProgids" -Name $ProgId -Value '' -PropertyType String -Force | Out-Null
     New-ItemProperty "$Classes\Applications\Slowverb.exe\SupportedTypes" -Name $ext -Value '' -PropertyType String -Force | Out-Null
 }
+# Right-click a folder > "Play in Slowverb".
+New-Item "$Classes\Directory\shell\Slowverb\command" -Force | Out-Null
+Set-ItemProperty "$Classes\Directory\shell\Slowverb" -Name '(default)' -Value 'Play in Slowverb'
+Set-ItemProperty "$Classes\Directory\shell\Slowverb" -Name 'Icon' -Value "`"$Exe`",0"
+Set-ItemProperty "$Classes\Directory\shell\Slowverb\command" -Name '(default)' -Value $cmd
 # Tell Explorer the file associations changed.
 Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, int f, System.IntPtr a, System.IntPtr b);'
 [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
-Write-Host "Done. Open Slowverb from the Start menu, or right-click a song > Open with > Slowverb."
+Write-Host "Done. Open Slowverb from the Start menu, right-click a song > Open with > Slowverb,"
+Write-Host "or right-click a folder > Play in Slowverb (Windows 11: Show more options first)."

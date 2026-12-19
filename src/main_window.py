@@ -11,7 +11,8 @@ SCREEN CONTRACT
   only appears while one is selected. "More" — pitch, keep-original-pitch, whole-song
   Underwater / Telephone / 8D. The song list.
 - OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
-- PRIMARY ACTION: "Save to Music" (the only filled button once a song is loaded).
+- PRIMARY ACTION: "Save song" (the only filled button once a song is loaded). Under it, a quiet
+  "Saves to <folder> · Change" line; the folder is local by default, never OneDrive.
 """
 
 from __future__ import annotations
@@ -25,14 +26,17 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .audio_io import (
-    AUDIO_EXTS, EXPORT_DIR, SEARCH_DIRS, WINDOWS, Song, export_name, load_audio, pretty_dir,
-    render, save_mp3, scan_library, unique_path,
+    AUDIO_EXTS, WINDOWS, Song, export_name, folder_songs, is_synced, load_audio, pretty_dir, render,
+    save_mp3, scan_library, search_dirs, unique_path,
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .player import Player
+from .settings import (
+    last_folder, last_sound, save_dir, set_last_folder, set_last_sound, set_save_dir,
+)
 from .widgets import (
-    MUTED, STYLE, TEXT, FlowLayout, MomentLane, PlayButton, SliderRow, TimeEdit, Toggle, Waveform,
-    set_role,
+    MUTED, STYLE, TEXT, FlowLayout, MomentLane, PlayButton, SkipButton, SliderRow, TimeEdit, Toggle,
+    Waveform, set_role,
 )
 
 NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
@@ -102,7 +106,7 @@ class SongDelegate(QtWidgets.QStyledItemDelegate):
 
 
 class LibraryDialog(QtWidgets.QDialog):
-    """Pick a song from ~/Music and ~/Downloads, or browse for any file."""
+    """Pick a song from Music, Downloads and the save folder's surroundings, or browse."""
 
     _cache: list[Song] | None = None
 
@@ -110,7 +114,7 @@ class LibraryDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle("Choose a song")
         self.resize(520, 600)
-        self.chosen: str | None = None
+        self.chosen: str | None = None             # a song file, or a folder to play
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 20)
@@ -136,6 +140,10 @@ class LibraryDialog(QtWidgets.QDialog):
         browse = QtWidgets.QPushButton("Browse files…")
         browse.clicked.connect(self._browse)
         row.addWidget(browse)
+        folder = QtWidgets.QPushButton("Open folder…")
+        folder.setToolTip("Play every song in a folder, one after another (Ctrl+Shift+O)")
+        folder.clicked.connect(self._browse_folder)
+        row.addWidget(folder)
         row.addStretch(1)
         cancel = QtWidgets.QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
@@ -144,7 +152,8 @@ class LibraryDialog(QtWidgets.QDialog):
 
         if LibraryDialog._cache is not None:
             self._show(LibraryDialog._cache)
-        self._worker = Worker(lambda progress, cancelled: scan_library())
+        self._dirs = search_dirs(save_dir())
+        self._worker = Worker(lambda progress, cancelled: scan_library(self._dirs))
         self._worker.finished_ok.connect(self._on_scanned)
         self._worker.start()
 
@@ -156,7 +165,7 @@ class LibraryDialog(QtWidgets.QDialog):
         current = self.list.currentItem().data(QtCore.Qt.ItemDataRole.UserRole) if self.list.currentItem() else None
         self.list.clear()
         if not songs:
-            where = " and ".join(pretty_dir(d) for d in SEARCH_DIRS)
+            where = ", ".join(pretty_dir(d) for d in self._dirs)
             self.message.setText(f"No songs found in {where}.\nUse “Browse files…” to pick one anywhere.")
             self.stack.setCurrentWidget(self.message)
             return
@@ -187,10 +196,16 @@ class LibraryDialog(QtWidgets.QDialog):
     def _browse(self) -> None:
         exts = " ".join(f"*{e}" for e in sorted(AUDIO_EXTS))
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open a song", str(SEARCH_DIRS[0]), f"Audio ({exts});;All files (*)"
+            self, "Open a song", str(self._dirs[0]), f"Audio ({exts});;All files (*)"
         )
         if path:
             self.chosen = path
+            self.accept()
+
+    def _browse_folder(self) -> None:
+        folder = ask_folder(self)
+        if folder:
+            self.chosen = folder
             self.accept()
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
@@ -209,6 +224,39 @@ class LibraryDialog(QtWidgets.QDialog):
         super().keyPressEvent(e)
 
 
+def ask_folder(parent) -> str:
+    start = last_folder() or str(search_dirs()[0])
+    return QtWidgets.QFileDialog.getExistingDirectory(parent, "Play a folder", start)
+
+
+class QueueDialog(QtWidgets.QDialog):
+    """The songs in the open folder. Pick one to play it; the sound stays as it is."""
+
+    def __init__(self, songs: list[str], current: int, folder: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(os.path.basename(folder.rstrip("\\/")) or "Playing")
+        self.resize(460, 560)
+        self.chosen: int | None = None
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        self.list = QtWidgets.QListWidget()
+        self.list.setItemDelegate(SongDelegate(self.list))
+        for i, path in enumerate(songs):
+            item = QtWidgets.QListWidgetItem(Path(path).stem)
+            item.setData(META_ROLE, "Playing now" if i == current else f"{i + 1}")
+            item.setToolTip(path)
+            self.list.addItem(item)
+        self.list.setCurrentRow(max(current, 0))
+        self.list.scrollToItem(self.list.currentItem(), QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter)
+        self.list.itemActivated.connect(self._pick)
+        self.list.itemDoubleClicked.connect(self._pick)
+        lay.addWidget(self.list)
+
+    def _pick(self, item) -> None:
+        self.chosen = self.list.row(item)
+        self.accept()
+
+
 # --- main window ---------------------------------------------------------------------------
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, open_path: str | None = None) -> None:
@@ -220,7 +268,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setMinimumWidth(460)
 
         self.player = Player()
-        self.params = Params()
+        # The sound carries on from song to song and from one run to the next: whatever you last
+        # set is what the next song plays with.
+        self.params = last_sound()
+        self._remember = QtCore.QTimer(self, singleShot=True, interval=400)
+        self._remember.timeout.connect(lambda: set_last_sound(self.params))
+        # Playing a folder: the songs in order, which one is playing, and the next one decoded
+        # ahead of time so it starts without a gap.
+        self._queue: list[str] = []
+        self._queue_folder = ""
+        self._index = -1
+        self._prefetch: Worker | None = None
+        self._prefetched: tuple | None = None
+        self._waiting_for: str | None = None
         self._audio: np.ndarray | None = None
         self._sr = 44100
         self._title = ""
@@ -239,6 +299,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for keys, fn in (
             ("Space", self._toggle_play),
             ("Ctrl+O", self._choose_song),
+            ("Ctrl+Shift+O", self._choose_folder),
+            ("N", self._next),
+            ("P", self._previous),
             ("Ctrl+S", self._save),
             ("Left", lambda: self._nudge(-5)),
             ("Right", lambda: self._nudge(5)),
@@ -261,6 +324,8 @@ class MainWindow(QtWidgets.QMainWindow):
         root = QtWidgets.QVBoxLayout(page)
         root.setContentsMargins(24, 24, 24, 24)
         root.setSpacing(0)
+        root.addStretch(0)            # grows only before a song is picked, to centre the card
+        self._root = root
 
         # Song card
         card = QtWidgets.QFrame(objectName="card")
@@ -277,7 +342,7 @@ class MainWindow(QtWidgets.QMainWindow):
         el.setSpacing(10)
         t = set_role(QtWidgets.QLabel("Pick a song to slow down"), "role", "title")
         t.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        hint = set_role(QtWidgets.QLabel("From your Music folder, or drop an audio file here."), "role", "muted")
+        hint = set_role(QtWidgets.QLabel("From your Music folder, or drop a song or a folder here."), "role", "muted")
         hint.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.empty_error = set_role(QtWidgets.QLabel(), "role", "error")
         self.empty_error.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
@@ -291,6 +356,10 @@ class MainWindow(QtWidgets.QMainWindow):
         el.addWidget(hint)
         el.addSpacing(8)
         el.addWidget(choose, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
+        play_folder = set_role(QtWidgets.QPushButton("or play a whole folder"), "kind", "link")
+        play_folder.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        play_folder.clicked.connect(self._choose_folder)
+        el.addWidget(play_folder, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
         el.addWidget(self.empty_error)
         self.song_stack.addWidget(empty)
 
@@ -342,7 +411,20 @@ class MainWindow(QtWidgets.QMainWindow):
         transport.addWidget(self.add_btn, 0, 0, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self._toggle_play)
-        transport.addWidget(self.play_btn, 0, 1)
+        center = QtWidgets.QHBoxLayout()
+        center.setSpacing(14)
+        self.prev_btn = SkipButton(forward=False)
+        self.prev_btn.clicked.connect(self._previous)
+        self.next_btn = SkipButton(forward=True)
+        self.next_btn.clicked.connect(self._next)
+        center.addWidget(self.prev_btn)
+        center.addWidget(self.play_btn)
+        center.addWidget(self.next_btn)
+        transport.addLayout(center, 0, 1)
+        self.queue_btn = set_role(QtWidgets.QPushButton(), "kind", "link")
+        self.queue_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.queue_btn.clicked.connect(self._show_queue)
+        transport.addWidget(self.queue_btn, 0, 2, QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         ll.addLayout(transport)
         ll.addWidget(self._build_moment_editor())
         self.song_stack.addWidget(loaded)
@@ -437,10 +519,27 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Save
         self.save_stack = QtWidgets.QStackedWidget()
-        self.save_btn = set_role(QtWidgets.QPushButton("Save to Music"), "kind", "primary")
+        idle = QtWidgets.QWidget()
+        il = QtWidgets.QVBoxLayout(idle)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(6)
+        self.save_btn = set_role(QtWidgets.QPushButton("Save song"), "kind", "primary")
         self.save_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.save_btn.clicked.connect(self._save)
-        self.save_stack.addWidget(self.save_btn)
+        il.addWidget(self.save_btn)
+        where = QtWidgets.QHBoxLayout()
+        where.setSpacing(8)
+        where.addStretch(1)
+        self.where_label = set_role(QtWidgets.QLabel(), "role", "muted")
+        where.addWidget(self.where_label)
+        change_dir = set_role(QtWidgets.QPushButton("Change"), "kind", "link")
+        change_dir.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        change_dir.clicked.connect(self._choose_save_dir)
+        where.addWidget(change_dir)
+        where.addStretch(1)
+        il.addLayout(where)
+        self.save_stack.addWidget(idle)
+        self._show_save_dir()
 
         running = QtWidgets.QWidget()
         rl = QtWidgets.QVBoxLayout(running)
@@ -550,6 +649,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.song_stack.setCurrentWidget(self._pages[state])
         has_song = state == "loaded" or self._audio is not None
         self.controls.setVisible(has_song)       # first launch: one clear starting action
+        self._root.setStretch(0, 0 if has_song else 1)
         self.save_stack.setVisible(has_song)
         if self.save_stack.currentIndex() == 0:
             self.save_btn.setEnabled(has_song)
@@ -560,17 +660,107 @@ class MainWindow(QtWidgets.QMainWindow):
         if dlg.exec() and dlg.chosen:
             self._open(dlg.chosen)
 
+    def _choose_folder(self) -> None:
+        folder = ask_folder(self)
+        if folder:
+            self._open(folder)
+
     def _open(self, path: str) -> None:
+        """A song on its own, or a folder to play from the top."""
+        if os.path.isdir(path):
+            songs = folder_songs(path)
+            if not songs:
+                QtWidgets.QMessageBox.information(
+                    self, "No songs here", f"There are no audio files in {pretty_dir(path)}.")
+                return
+            set_last_folder(path)
+            self._set_queue(songs, path)
+        else:
+            self._set_queue([path], os.path.dirname(path))
+        self._play_at(0)
+
+    def _set_queue(self, songs: list[str], folder: str) -> None:
+        self._queue, self._queue_folder, self._index = songs, folder, -1
+        self._prefetched = None
+        self._waiting_for = None
+
+    def _play_at(self, index: int, auto: bool = False) -> None:
+        if not 0 <= index < len(self._queue):
+            return
         if self._loader is not None and self._loader.isRunning():
             return
+        self._index = index
+        self._waiting_for = None
+        path = self._queue[index]
         self.player.pause()
-        self.loading_label.setText(f"Opening {os.path.basename(path)}…")
         prev_state = "loaded" if self._audio is not None else "empty"
+        if self._prefetched is not None and self._prefetched[0] == path:
+            result, self._prefetched = self._prefetched, None
+            self._on_loaded(result)
+            return
+        self.loading_label.setText(f"Opening {os.path.basename(path)}…")
         self._set_song_state("loading")
+        if self._prefetch is not None and self._prefetch.isRunning() and self._prefetch.path == path:
+            self._waiting_for = path                 # already being decoded: just wait for it
+            return
         self._loader = Worker(lambda progress, cancelled: (path, *load_audio(path), _read_tags(path)))
         self._loader.finished_ok.connect(self._on_loaded)
-        self._loader.failed.connect(lambda msg: self._on_load_failed(path, msg, prev_state))
+        self._loader.failed.connect(lambda msg: self._on_load_failed(path, msg, prev_state, auto))
         self._loader.start()
+
+    def _prefetch_next(self) -> None:
+        nxt = self._index + 1
+        if nxt >= len(self._queue) or (self._prefetch is not None and self._prefetch.isRunning()):
+            return
+        path = self._queue[nxt]
+        worker = Worker(lambda progress, cancelled: (path, *load_audio(path), _read_tags(path)))
+        worker.path = path
+
+        def done(result) -> None:
+            if self._waiting_for == path:
+                self._waiting_for = None
+                self._on_loaded(result)
+            elif path in self._queue:
+                self._prefetched = result
+
+        def failed(msg: str) -> None:
+            if self._waiting_for == path:
+                self._waiting_for = None
+                self._on_load_failed(path, msg, "loaded", True)
+
+        worker.finished_ok.connect(done)
+        worker.failed.connect(failed)
+        self._prefetch = worker
+        worker.start()
+
+    def _loading(self) -> bool:
+        return self._waiting_for is not None or (self._loader is not None and self._loader.isRunning())
+
+    def _next(self) -> None:
+        self._play_at(self._index + 1)
+
+    def _previous(self) -> None:
+        # Like any music player: a few seconds in, "previous" goes back to the start of the song.
+        if self._audio is not None and (self.player.position_seconds / self.params.speed > 3 or self._index <= 0):
+            self.player.seek(0)
+            return
+        self._play_at(self._index - 1)
+
+    def _show_queue(self) -> None:
+        dlg = QueueDialog(self._queue, self._index, self._queue_folder, self)
+        dlg.setStyleSheet(STYLE)
+        if dlg.exec() and dlg.chosen is not None:
+            self._play_at(dlg.chosen)
+
+    def _sync_queue(self) -> None:
+        many = len(self._queue) > 1
+        self.prev_btn.setVisible(many)
+        self.next_btn.setVisible(many)
+        self.queue_btn.setVisible(many)
+        if many:
+            self.queue_btn.setText(f"{self._index + 1} of {len(self._queue)}")
+            self.queue_btn.setToolTip(f"{pretty_dir(self._queue_folder)}: see all songs")
+            self.next_btn.setEnabled(self._index + 1 < len(self._queue))
 
     def _on_loaded(self, result) -> None:
         path, audio, sr, (title, artist) = result
@@ -580,7 +770,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.subtitle.setText(artist or os.path.basename(path))
         self.subtitle.setToolTip(path)
         self._moment = None
-        self.params = replace(self.params, moments=())     # moments belong to a song
+        self.params = replace(self.params, moments=())     # moments belong to a song; the sound carries on
         self.player.set_params(self.params)
         self.player.load(audio, sr)
         self.wave.set_audio(audio)
@@ -588,10 +778,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.save_stack.setCurrentIndex(0)
         self.empty_error.hide()
         self._set_song_state("loaded")
+        self._sync_queue()
         self._tick()
         self.player.play()
+        self._prefetch_next()
 
-    def _on_load_failed(self, path: str, msg: str, prev_state: str) -> None:
+    def _on_load_failed(self, path: str, msg: str, prev_state: str, auto: bool = False) -> None:
+        if auto and self._index + 1 < len(self._queue):
+            self._set_song_state(prev_state)
+            self._play_at(self._index + 1, auto=True)       # unreadable file in an album: skip it
+            return
         self._set_song_state(prev_state)
         text = f"Couldn't open {os.path.basename(path)}. It may not be an audio file.\n({msg})"
         if prev_state == "empty":
@@ -605,12 +801,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.params = replace(self.params, **changes)
         self.player.set_params(self.params)
         self._sync_controls()
+        self._remember.start()
 
     def _apply_preset(self, name: str) -> None:
         base = Params() if name == "Original" else PRESETS[name]
         self.params = replace(base, keep_pitch=self.params.keep_pitch, moments=self.params.moments)
         self.player.set_params(self.params)
         self._sync_controls()
+        self._remember.start()
 
     def _sync_controls(self) -> None:
         p = self.params
@@ -731,6 +929,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _tick(self) -> None:
         if self._audio is None:
             return
+        if self.player.ended and self._index + 1 < len(self._queue) and not self._loading():
+            self._play_at(self._index + 1, auto=True)       # song over: next one, same sound
+            return
         speed = self.params.speed
         self.play_btn.set_playing(self.player.is_playing)
         self.wave.set_fraction(self.player.fraction)
@@ -738,11 +939,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dur_label.setText(fmt_time(self.player.source_seconds / speed))
 
     # --- saving ----------------------------------------------------------------------------
+    def _show_save_dir(self) -> None:
+        folder = save_dir()
+        cloud = " (uploads to OneDrive)" if is_synced(folder) else ""
+        # Full path on Windows: "Music" alone can't tell the local folder from OneDrive's.
+        shown = str(folder) if WINDOWS else pretty_dir(folder)
+        self.where_label.setText(f"Saves to {shown}{cloud}")
+        self.where_label.setToolTip(str(folder))
+
+    def _choose_save_dir(self) -> None:
+        start = save_dir()
+        while not start.is_dir() and start.parent != start:
+            start = start.parent
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Save songs to", str(start))
+        if folder:
+            set_save_dir(Path(folder))
+            LibraryDialog._cache = None              # the song list may now look in a new place
+            self._show_save_dir()
+
     def _save(self) -> None:
         if self._audio is None or (self._exporter is not None and self._exporter.isRunning()):
             return
         audio, sr, params = self._audio, self._sr, self.params
-        path = unique_path(EXPORT_DIR, export_name(self._title, params))
+        path = unique_path(save_dir(), export_name(self._title, params))
 
         def job(progress, cancelled):
             out = render(audio, sr, params, lambda f: progress(f * 0.9), cancelled)
@@ -814,6 +1033,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._exporter is not None and self._exporter.isRunning():
             self._exporter.cancel_requested = True
             self._exporter.wait(3000)
+        if self._remember.isActive():
+            set_last_sound(self.params)
         self.player.close()
         super().closeEvent(event)
 

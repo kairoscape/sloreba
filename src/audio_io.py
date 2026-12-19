@@ -46,8 +46,57 @@ def _user_dir(name: str, fallback: str) -> Path:
 
 
 MUSIC_DIR = _user_dir("MUSIC", "Music")
-EXPORT_DIR = MUSIC_DIR / "Slowverb"
 SEARCH_DIRS = [MUSIC_DIR, _user_dir("DOWNLOAD", "Downloads")]
+
+# Windows attributes of a file that is only in the cloud: opening or reading it downloads it.
+_CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000    # OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+
+
+def _cloud_roots() -> list[Path]:
+    """Folders a sync app uploads (OneDrive, set by Windows in these variables)."""
+    names = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+    return [Path(v) for n in names if (v := os.environ.get(n))]
+
+
+def is_synced(path: Path, roots: list[Path] | None = None) -> bool:
+    """True if files saved here would be uploaded to the cloud."""
+    roots = _cloud_roots() if roots is None else roots
+    p = Path(os.path.abspath(path))
+    return any(p == r or r in p.parents for r in (Path(os.path.abspath(r)) for r in roots))
+
+
+def default_save_dir(music: Path = MUSIC_DIR, roots: list[Path] | None = None) -> Path:
+    """Music/Slowverb, unless Windows moved Music into OneDrive: then the local Music folder in
+    the user's home, so saving never uploads anything unless the user picks a synced folder."""
+    if is_synced(music, roots):
+        return Path.home() / "Music" / "Slowverb"
+    return music / "Slowverb"
+
+
+def search_dirs(save_dir: Path | None = None) -> list[Path]:
+    """Where the song list looks: Music, Downloads, and the folder around the save folder
+    (so picking D:\\My Music\\Music\\Slowverb also lists D:\\My Music\\Music). Never a whole drive
+    or the whole home folder."""
+    dirs = list(SEARCH_DIRS)
+    if save_dir is not None:
+        around = Path(os.path.abspath(save_dir)).parent
+        if around != Path(around.anchor) and around != Path.home():
+            dirs.append(around)
+    out: list[Path] = []
+    for d in dirs:                                   # drop repeats and folders inside another
+        d = Path(os.path.abspath(d))
+        if not any(d == o or o in d.parents for o in out):
+            out = [o for o in out if d not in o.parents] + [d]
+    return out
+
+
+def _cloud_only(path: str) -> bool:
+    if not WINDOWS:
+        return False
+    try:
+        return bool(os.stat(path).st_file_attributes & _CLOUD_ONLY)
+    except OSError:
+        return False
 
 
 def pretty_dir(path: Path | str) -> str:
@@ -90,6 +139,25 @@ def _ffmpeg_decode(path: str, sr: int = 44100) -> tuple[np.ndarray, int]:
     return np.frombuffer(proc.stdout, np.float32).reshape(-1, 2).T.copy(), sr
 
 
+# --- folders (albums) ----------------------------------------------------------------------
+def _natural_key(path: Path, root: Path) -> list:
+    """'2 Song' before '10 Song', case ignored, subfolders (CD1, CD2) in order."""
+    rel = str(path.relative_to(root)).casefold()
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", rel)]
+
+
+def folder_songs(folder: str | Path) -> list[str]:
+    """Every audio file in a folder and its subfolders, in track order. Hidden folders are skipped."""
+    root = Path(folder)
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        found += [Path(dirpath) / n for n in filenames
+                  if Path(n).suffix.lower() in AUDIO_EXTS and not n.startswith(".")]
+    found.sort(key=lambda p: _natural_key(p, root))
+    return [str(p) for p in found]
+
+
 # --- library -------------------------------------------------------------------------------
 @dataclass
 class Song:
@@ -99,13 +167,16 @@ class Song:
     seconds: float
 
 
-def scan_library() -> list[Song]:
-    """Audio files under ~/Music and ~/Downloads, sorted by title."""
+def scan_library(dirs: list[Path] | None = None) -> list[Song]:
+    """Audio files under the search folders (Music, Downloads...), sorted by title.
+
+    Files that are only in OneDrive are listed by file name without reading their tags:
+    reading them would download every song in the cloud. One downloads when it is opened."""
     from mutagen import File as TagFile  # lazy: only needed here
 
     songs: list[Song] = []
     seen: set[str] = set()
-    for root in SEARCH_DIRS:
+    for root in SEARCH_DIRS if dirs is None else dirs:
         if not root.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(root):
@@ -120,6 +191,8 @@ def scan_library() -> list[Song]:
                 seen.add(real)
                 title, artist, seconds = None, None, 0.0
                 try:
+                    if _cloud_only(path):
+                        raise LookupError("cloud-only: don't download it just for tags")
                     tags = TagFile(path, easy=True)
                     if tags is not None:
                         seconds = float(getattr(tags.info, "length", 0) or 0)
