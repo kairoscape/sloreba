@@ -12,7 +12,8 @@ if [ ! -x ".venv/bin/python" ] || ! cmp -s requirements.txt .venv/requirements.i
   cp requirements.txt .venv/requirements.installed
 fi
 
-if [ ! -f lib/librubberband.so ] && ! ldconfig -p | grep -q librubberband.so.; then
+LIBS="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p)"
+if [ ! -f lib/librubberband.so ] && [[ "$LIBS" != *librubberband.so.* ]]; then
   ./.venv/bin/python tools/build_rubberband.py
 fi
 

@@ -16,6 +16,23 @@ refresh() {
   gtk-update-icon-cache -q -t "$DATA/icons/hicolor" 2>/dev/null || true
 }
 
+# A running copy (perhaps only in the tray) must not have its files replaced underneath it.
+stop_running() {
+  [ -x "$BIN" ] || return 0
+  local code=0
+  "$BIN" --quit || code=$?
+  if [ "$code" = 3 ]; then
+    echo "Sloreba is still saving a song, or isn't answering. Quit it, then run this again." >&2
+    exit 1
+  fi
+}
+
+if [ "$SRC" = "$APP" ]; then
+  echo "This folder ($APP) is where Sloreba gets installed. Move it somewhere else first, such as Downloads." >&2
+  exit 1
+fi
+stop_running
+
 if [ "${1:-}" = "--remove" ]; then
   rm -rf "$APP"
   rm -f "$BIN" "$DESKTOP" "$ICON" "$DATA"/icons/hicolor/*/apps/sloreba.png
@@ -28,9 +45,13 @@ echo "Installing Sloreba to $APP"
 mkdir -p "$APP" "$(dirname "$BIN")" "$(dirname "$DESKTOP")" "$(dirname "$ICON")"
 
 if [ -x "$SRC/sloreba" ] && [ -d "$SRC/_internal" ]; then
-  # The downloaded, ready-made app.
-  rm -rf "$APP/app"
-  cp -a "$SRC" "$APP/app"
+  # The downloaded, ready-made app. Copied completely before the old one goes.
+  if [ "$SRC" != "$APP/app" ]; then
+    rm -rf "$APP/app.new"
+    cp -a "$SRC" "$APP/app.new"
+    rm -rf "$APP/app"
+    mv "$APP/app.new" "$APP/app"
+  fi
   ENTRY="$SRC/sloreba.desktop"; SVG="$SRC/sloreba.svg"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$APP/app/sloreba" > "$BIN"
 else
@@ -38,8 +59,9 @@ else
   need() { echo "Missing: $1. On Ubuntu or Debian:  sudo apt install $2" >&2; exit 1; }
   python3 -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
     || need "Python 3.11 or newer with venv" "python3 python3-venv"
-  ldconfig -p | grep -q libportaudio.so.2 || need "PortAudio" libportaudio2
-  ldconfig -p | grep -q libxcb-cursor.so.0 || need "xcb-cursor (for the window)" libxcb-cursor0
+  LIBS="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p)"
+  [[ "$LIBS" == *libportaudio.so.2* ]] || need "PortAudio" libportaudio2
+  [[ "$LIBS" == *libxcb-cursor.so.0* ]] || need "xcb-cursor (for the window)" libxcb-cursor0
   rm -rf "$APP/src" "$APP/assets"
   cp -r "$SRC/src" "$SRC/assets" "$SRC/requirements.txt" "$SRC/LICENSE" "$APP/"
   if [ ! -x "$APP/.venv/bin/python" ] || ! cmp -s "$APP/requirements.txt" "$APP/.venv/requirements.installed"; then

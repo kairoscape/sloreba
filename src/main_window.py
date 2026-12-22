@@ -23,6 +23,7 @@ import os
 import random
 import re
 import sys
+import time
 import traceback
 from dataclasses import replace
 from pathlib import Path
@@ -347,6 +348,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._decoding: str | None = None            # the song being decoded, wanted or prepared
         self._prefetched: tuple | None = None
         self._skipped = 0                            # unreadable songs in a row
+        self._interrupted = False                    # a song was playing when the wanted one was chosen
         self._path = ""
         self._listed: tuple | None = None
         self._audio: np.ndarray | None = None
@@ -356,7 +358,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._exporter: Worker | None = None
         self._quit_after_save = False
         self._closing = False
-        self._session_ending = False
+        self._session_end = float("-inf")            # when the computer last asked to shut down
 
         self._build()
         self._sync_controls()
@@ -931,6 +933,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._index = index
         path = self._queue[index]
+        self._interrupted = self._interrupted or self.player.is_playing
         self.player.pause()
         self.player.ended = False
         if self._prefetched is not None and self._prefetched[0] == path:
@@ -1094,6 +1097,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._audio, self._sr = audio, sr
         self._path, self._title, self._artist = path, title, artist
         self._skipped = 0
+        self._interrupted = False
         # A word longer than the card still has to wrap somewhere.
         self.title_label.setText(re.sub(r"(\S{24})(?=\S)", "\\1\u200b", title))
         self.subtitle.setText(artist or os.path.basename(os.path.dirname(path)) or os.path.basename(path))
@@ -1104,7 +1108,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.player.load(audio, sr)
         self.wave.set_audio(audio)
         self._sync_controls()
-        if not self._saving():
+        if not self.saving():
             self.save_stack.setCurrentIndex(0)
         self.empty_error.hide()
         self._set_song_state("loaded")
@@ -1139,11 +1143,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._index = self._queue.index(self._path) if self._path in self._queue else -1
         self._set_song_state("loaded" if self._audio is not None else "empty")
         self._sync_queue()
+        interrupted, self._interrupted = self._interrupted, False
         text = f"Couldn't open {os.path.basename(path)}.\n{msg}"
         if self._audio is None:
             self.empty_error.setText(text)
             self.empty_error.show()
         elif skip:                                          # nobody clicked this song: no pop-up
+            if interrupted and self._index >= 0:
+                self._start_playing()                       # Next led nowhere: the music goes on
             self._notify(text)
         else:
             say(self, "Couldn't open that song", text)
@@ -1368,7 +1375,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def bring_forward(self) -> None:
         self._quit_after_save = False                 # wanted again after all
-        self._session_ending = False
+        self._session_end = float("-inf")
         self.mini.hide()
         self.setWindowState(self.windowState() & ~QtCore.Qt.WindowState.WindowMinimized)
         self.show()
@@ -1428,11 +1435,11 @@ class MainWindow(QtWidgets.QMainWindow):
             LibraryDialog._cache = None              # the song list may now look in a new place
             self._show_save_dir()
 
-    def _saving(self) -> bool:
+    def saving(self) -> bool:
         return self._exporter is not None
 
     def _save(self) -> None:
-        if self._audio is None or self._saving():
+        if self._audio is None or self.saving():
             return
         audio, sr, params, artist = self._audio, self._sr, self.params, self._artist
         path = unique_path(save_dir(), export_name(self._title, params))
@@ -1489,14 +1496,22 @@ class MainWindow(QtWidgets.QMainWindow):
             if not proc.startDetached():
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._saved_path.parent)))
             return
-        bus = QtCore.QProcess()
-        ok = bus.startDetached("dbus-send", [
-            "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",
+        folder = QtCore.QUrl.fromLocalFile(str(self._saved_path.parent))
+        address = bytes(QtCore.QUrl.fromLocalFile(str(self._saved_path)).toEncoded().data()).decode()
+        bus = QtCore.QProcess(self)
+
+        def answered(*_args) -> None:
+            if bus.error() == QtCore.QProcess.ProcessError.FailedToStart or bus.exitCode():
+                QtGui.QDesktopServices.openUrl(folder)
+            bus.deleteLater()
+
+        bus.finished.connect(answered)
+        bus.errorOccurred.connect(lambda e: answered() if e == QtCore.QProcess.ProcessError.FailedToStart else None)
+        bus.start("dbus-send", [
+            "--session", "--dest=org.freedesktop.FileManager1", "--print-reply", "--reply-timeout=5000",
             "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
-            f"array:string:{QtCore.QUrl.fromLocalFile(str(self._saved_path)).toString()}", "string:",
+            f"array:string:{address.replace(',', '%2C')}", "string:",       # a comma would split the list
         ])
-        if not ok:
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._saved_path.parent)))
 
     # --- drag & drop -----------------------------------------------------------------------
     def dragEnterEvent(self, e) -> None:  # noqa: N802
@@ -1516,7 +1531,7 @@ class MainWindow(QtWidgets.QMainWindow):
             event.accept()
             return
         event.ignore()
-        if self._session_ending:
+        if time.monotonic() - self._session_end < 30:       # older: the log-off was called off
             self.shut_down()
         elif self.tray is not None and self._audio is not None and settings.get("window/close_to_tray"):
             self.hide()
@@ -1526,11 +1541,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def session_ends(self, _manager=None) -> None:
         """The computer is shutting down or the user logs off: no questions when closing next."""
-        self._session_ending = True
+        self._session_end = time.monotonic()
 
     def quit(self) -> None:
         self._quit_after_save = False
-        if self._saving() and not self._closing:
+        if self.saving() and not self._closing:
             self.bring_forward()
             box = QtWidgets.QMessageBox(self)
             box.setIcon(QtWidgets.QMessageBox.Icon.Question)
@@ -1542,7 +1557,7 @@ class MainWindow(QtWidgets.QMainWindow):
             box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(finish)
             box.exec()
-            if box.clickedButton() is finish and self._saving():
+            if box.clickedButton() is finish and self.saving():
                 self._quit_after_save = True
                 self.player.pause()
                 self.hide()

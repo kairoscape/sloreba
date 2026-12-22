@@ -63,9 +63,22 @@ jobs:
           if ($p.ExitCode -ne 0) { throw 'The installed app is broken' }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Sloreba.lnk")) { throw 'No Start menu entry' }
           if (-not (Test-Path 'HKCU:\Software\Classes\Kairoscape.Sloreba.Audio')) { throw 'No "Open with" entry' }
+          # Again with Sloreba open: updating and uninstalling must both close it first.
+          function Open-Sloreba {
+            $running = Start-Process "$app\Sloreba.exe" -PassThru
+            Start-Sleep 8
+            if ($running.HasExited) { throw 'The installed app does not stay open' }
+            $running
+          }
+          $running = Open-Sloreba
+          $p = Start-Process "dist\Sloreba-Setup-$env:V.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Updating while it is open failed ($($p.ExitCode))" }
+          if (-not $running.HasExited) { throw 'Updating left the old copy running' }
+          $running = Open-Sloreba
           Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
           Start-Sleep 3
-          if (Test-Path "$app\Sloreba.exe") { throw 'Uninstalling left the app behind' }
+          if (-not $running.HasExited) { throw 'Uninstalling left the app running' }
+          if (Test-Path $app) { Get-ChildItem $app -Recurse | Select-Object -First 20; throw 'Uninstalling left files behind' }
           if (Test-Path 'HKCU:\Software\Classes\Kairoscape.Sloreba.Audio') { throw 'Uninstalling left registry entries' }
 
       - name: Linux AppImage and tar.gz
@@ -103,8 +116,17 @@ jobs:
           QT_QPA_PLATFORM=xcb xvfb-run -a ./sloreba --check
           HOME=/tmp/h bash ./install.sh
           QT_QPA_PLATFORM=offscreen HOME=/tmp/h /tmp/h/.local/bin/sloreba --check
-          HOME=/tmp/h bash ./install.sh --remove
+          # Installing over itself, updating while it is open, and removing while it is open.
+          export HOME=/tmp/h QT_QPA_PLATFORM=offscreen
+          bash /tmp/h/.local/share/sloreba/app/install.sh
+          for step in "" --remove; do
+            /tmp/h/.local/bin/sloreba & PID=$!
+            sleep 8; kill -0 $PID
+            bash ./install.sh $step
+            if kill -0 $PID 2>/dev/null; then echo "The old copy still runs"; exit 1; fi
+          done
           test ! -e /tmp/h/.local/share/sloreba
+          cat licenses/THIRD_PARTY.md licenses/system/README.md
 
   draft:
     if: github.ref_type == 'tag'

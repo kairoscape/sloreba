@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gc
+import os
+import sys
 import threading
 import time
 import unittest
@@ -196,7 +198,7 @@ class WindowTest(unittest.TestCase):
         w._save()
         pump(seconds=0.05)
         w._cancel_save()
-        self.assertTrue(pump(lambda: not w._saving()))
+        self.assertTrue(pump(lambda: not w.saving()))
         self.assertEqual(w.save_stack.currentIndex(), 0)
         self.assertEqual(list((self.box.dir / "saved").glob("*")), [])
 
@@ -280,6 +282,24 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(pump(lambda: w._title == "1 A1" and w.player.is_playing))
         said.assert_not_called()
 
+    def test_next_onto_a_broken_last_song_keeps_playing(self):
+        said = self.no_dialogs()
+        self.album(n=3, seconds=60)
+        self.broken("A", 1)
+        self.broken("A", 3)
+        w = self.open(str(self.box.dir / "A" / "2 A2.wav"))
+        for step in (w._next, w._previous):
+            w.notice.hide()
+            step()
+            self.assertTrue(pump(lambda: not w.notice.isHidden()))
+            self.assertEqual((w._title, w._index, w.player.is_playing), ("2 A2", 1, True))
+        w._toggle_play()                                     # paused: stays paused
+        w.notice.hide()
+        w._next()
+        self.assertTrue(pump(lambda: not w.notice.isHidden()))
+        self.assertFalse(w.player.is_playing)
+        said.assert_not_called()
+
     def test_clicking_a_broken_song_says_so(self):
         said = self.no_dialogs()
         self.album(n=2, seconds=60)
@@ -330,14 +350,14 @@ class WindowTest(unittest.TestCase):
         quits = []
         w.quitting.connect(lambda: quits.append(True))
         w.open_external(songs[1])
-        self.assertTrue(pump(lambda: not w._saving()))
+        self.assertTrue(pump(lambda: not w.saving()))
         pump(seconds=0.1)
         self.assertEqual(quits, [])
 
     def test_saved_songs_leave_memory(self):
         w = self.open(self.album(n=4, seconds=20)[0])
         w._save()
-        self.assertTrue(pump(lambda: not w._saving(), 20))
+        self.assertTrue(pump(lambda: not w.saving(), 20))
         old = weakref.ref(w._audio)
         w._pick_track(3)
         self.assertTrue(pump(lambda: w._title == "4 A4"))
@@ -376,6 +396,36 @@ class WindowTest(unittest.TestCase):
         with mock.patch.object(QtWidgets.QMessageBox, "exec", side_effect=AssertionError("asked")):
             w.close()
         self.assertTrue(w._closing)
+
+    def test_a_cancelled_log_off_changes_nothing_later(self):
+        self.slow_render()
+        w = self.open(self.album(seconds=60)[0])
+        w._save()
+        w.session_ends()
+        w._session_end -= 60                                 # a minute ago, and we are still here
+        with mock.patch.object(w, "quit") as asks:
+            w.close()
+        asks.assert_called_once()
+        self.assertFalse(w._closing)
+
+    def test_show_in_folder_falls_back_to_the_folder(self):
+        w = self.open(self.album(seconds=60)[0])
+        w._saved_path = self.box.dir / "a, b.mp3"
+        opened, started = [], []
+        fake = sys.executable, ["-c", "raise SystemExit(1)"]
+        start = QtCore.QProcess.start
+
+        class Bus(QtCore.QProcess):
+            def start(self, program, args):
+                started.extend([program, *args])
+                start(self, *fake)
+
+        with mock.patch("src.main_window.WINDOWS", False), mock.patch.object(QtCore, "QProcess", Bus), \
+                mock.patch.object(QtGui.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())):
+            w._show_saved()
+            self.assertTrue(pump(lambda: opened, 20))
+        self.assertEqual(os.path.normpath(opened[0]), str(self.box.dir))
+        self.assertTrue(started[-2].endswith("/a%2C%20b.mp3"), started)
 
     def test_maximized_window_comes_back_maximized(self):
         w = self.box.window()

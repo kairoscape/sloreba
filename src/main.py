@@ -10,16 +10,21 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import settings
 from .about import log_folder
 from .app import ICON, MAKER, NAME, SLUG, VERSION
 from .main_window import MainWindow
-from .single import NoAnswer, become_the_app
+from .single import NoAnswer, ask_to_quit, become_the_app
+
+STILL_BUSY = 3                               # exit code of --quit, known to the installers
 
 
 def main() -> int:
+    if "--quit" in sys.argv:                 # the installers, before they replace or remove files
+        _app = QtCore.QCoreApplication(sys.argv[:1])
+        return 0 if ask_to_quit() else STILL_BUSY
     _log_without_console()
     if sys.platform == "win32":
         # Its own taskbar identity, so Windows shows this app's icon and not Python's.
@@ -27,6 +32,7 @@ def main() -> int:
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{MAKER}.{NAME}")
     app = QtWidgets.QApplication(sys.argv)
+    _own_libraries_stay_ours()
     app.setApplicationName(NAME)
     app.setApplicationVersion(VERSION)
     app.setDesktopFileName(SLUG)             # matches sloreba.desktop -> right dock icon
@@ -52,6 +58,8 @@ def main() -> int:
     settings.adopt_old_settings()
     window = MainWindow(open_path=path or None)
     listener.opened.connect(window.open_external)
+    listener.busy = window.saving
+    listener.quit_asked.connect(window.shut_down)
     window.quitting.connect(listener.close)
     window.quitting.connect(app.quit)
     app.commitDataRequest.connect(window.session_ends)
@@ -90,6 +98,32 @@ def _end(code: int) -> None:
     os._exit(code)
 
 
+def _own_libraries_stay_ours() -> None:
+    """The packaged Linux app points variables such as LD_LIBRARY_PATH at its own files. Programs
+    it starts (the browser, the file manager) must not load those. This process has read them."""
+    ours = getattr(sys, "_MEIPASS", None)
+    if ours is None or sys.platform == "win32":
+        return
+    for name in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+        if ours in os.environ.get(name, ""):
+            before = os.environ.pop(name + "_ORIG", "")
+            if before:
+                os.environ[name] = before
+            else:
+                del os.environ[name]
+
+
+def _sound_library() -> str:
+    """"ok", or what is wrong with it. A build machine has no sound card: that is not a fault."""
+    try:
+        import sounddevice  # noqa: F401
+    except (ImportError, OSError) as exc:
+        return str(exc)
+    except Exception as exc:                 # PortAudioError: loaded, but no sound service runs
+        return "ok" if type(exc).__name__ == "PortAudioError" else repr(exc)
+    return "ok"
+
+
 def _check() -> int:
     """Used on every release: does the packaged app have all its parts? Opens no window."""
     import numpy as np
@@ -102,8 +136,10 @@ def _check() -> int:
     out = render(song, 44100, Params(speed=0.85, reverb=0.4, bass=0.3))
     window = MainWindow()                    # builds every screen, without showing it
     window.player.close()
-    ok = out is not None and out.shape[1] > 44100 and ICON.exists()
-    print(f"{NAME} {VERSION}: {'ok' if ok else 'BROKEN'}, every format: {can_decode_everything()}", flush=True)
+    sound = _sound_library()
+    ok = out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok"
+    print(f"{NAME} {VERSION}: {'ok' if ok else 'BROKEN'}, every format: {can_decode_everything()}, "
+          f"sound library: {sound}", flush=True)
     _end(0 if ok else 1)
     return 1
 

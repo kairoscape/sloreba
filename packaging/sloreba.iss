@@ -69,5 +69,31 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\Sloreba\command"; ValueTyp
 #emit Ext(".aiff")
 #emit Ext(".aif")
 
+[Code]
+// Sloreba often runs on in the tray after its window is closed. Ask it to quit before its files
+// are replaced or removed. It says no (exit code 3) while it is saving a song.
+function StillBusy(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := FileExists(ExpandConstant('{app}\Sloreba.exe'))
+    and Exec(ExpandConstant('{app}\Sloreba.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    and (Code = 3);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if StillBusy() then
+    Result := 'Sloreba is still saving a song, or isn''t answering. Quit it, then try again.';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := not StillBusy();
+  if not Result then
+    SuppressibleMsgBox('Sloreba is still saving a song, or isn''t answering. Quit it, then uninstall again.',
+      mbError, MB_OK, IDOK);
+end;
+
 [Run]
 Filename: "{app}\Sloreba.exe"; Description: "Open Sloreba"; Flags: nowait postinstall skipifsilent

@@ -5,9 +5,18 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 import unittest
+import tempfile
 import uuid
 from pathlib import Path
+from unittest import mock
+
+from PySide6 import QtCore
+
+from src import main, single
+
+from .fakes import app
 
 COPY = """
 import sys
@@ -32,11 +41,89 @@ else:
 """
 
 
+RUNNING = """
+import sys
+from PySide6 import QtCore
+import src.single as single
+single.SLUG = sys.argv[1]
+app = QtCore.QCoreApplication([])
+listener = single.become_the_app("")
+listener.busy = lambda: sys.argv[2] == "busy"
+listener.quit_asked.connect(app.quit)
+QtCore.QTimer.singleShot(30000, app.quit)
+print("ready", flush=True)
+app.exec()
+listener.close()
+"""
+
+
 class SingleTest(unittest.TestCase):
+    def setUp(self):
+        self.slug = f"sloreba-test-{uuid.uuid4().hex[:8]}"
+        patch = mock.patch.object(single, "SLUG", self.slug)
+        patch.start()
+        self.addCleanup(patch.stop)
+        app()
+
+    def running(self, state):
+        root = Path(__file__).resolve().parent.parent
+        p = subprocess.Popen([sys.executable, "-c", RUNNING, self.slug, state], cwd=root, text=True,
+                             env={**os.environ, "PYTHONPATH": str(root)}, stdout=subprocess.PIPE)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline().strip(), "ready")
+        return p
+
+    def test_quit_for_the_installers(self):
+        self.assertTrue(single.ask_to_quit(1))                   # nobody there
+        p = self.running("idle")
+        self.assertTrue(single.ask_to_quit(20))
+        p.wait(5)
+
+    def test_quit_says_no_while_saving(self):
+        p = self.running("busy")
+        self.assertFalse(single.ask_to_quit(20))
+        self.assertIsNone(p.poll())
+
+    def test_a_damaged_lock_does_not_keep_the_app_shut(self):
+        path = Path(single._lock().fileName())
+        for body in (b"", bytes(40)):
+            path.write_bytes(body)
+            self.assertTrue(single.ask_to_quit(1))
+            start = time.monotonic()
+            listener = single.become_the_app("")
+            self.assertIsNotNone(listener)
+            self.assertIsNotNone(listener._lock)
+            self.assertLess(time.monotonic() - start, 8)
+            listener.close()
+
+    def test_opens_without_a_place_for_the_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = QtCore.QLockFile(os.path.join(d, "missing", "x.lock"))
+            with mock.patch.object(single, "_lock", lambda: lock):
+                self.assertTrue(single.ask_to_quit(1))
+                listener = single.become_the_app("")
+                self.assertIsNotNone(listener)
+                listener.close()
+
+    def test_programs_we_start_get_the_systems_libraries(self):
+        with mock.patch.object(sys, "_MEIPASS", "/opt/s/_internal", create=True), \
+                mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/opt/s/_internal:/x", "LD_LIBRARY_PATH_ORIG": "/x",
+                                             "QT_PLUGIN_PATH": "/opt/s/_internal/plugins"}):
+            main._own_libraries_stay_ours()
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/x")
+            self.assertNotIn("QT_PLUGIN_PATH", os.environ)
+
+    def test_a_missing_sound_library_is_noticed(self):
+        self.assertEqual(main._sound_library(), "ok")
+        with mock.patch.dict(sys.modules, {"sounddevice": None}):
+            self.assertNotEqual(main._sound_library(), "ok")
+
     def test_four_at_once(self):
         root = Path(__file__).resolve().parent.parent
-        slug = f"sloreba-test-{uuid.uuid4().hex[:8]}"
-        copies = [subprocess.Popen([sys.executable, "-c", COPY, slug, f"song{i}"], cwd=root, text=True,
+        copies = [subprocess.Popen([sys.executable, "-c", COPY, self.slug, f"song{i}"], cwd=root, text=True,
                                    env={**os.environ, "PYTHONPATH": str(root)}, stdout=subprocess.PIPE)
                   for i in range(4)]
         said = sorted(p.communicate(timeout=40)[0].strip() for p in copies)

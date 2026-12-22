@@ -10,6 +10,8 @@ VERSION = re.search(r'__version__ = "([^"]+)"', (ROOT / "src/__init__.py").read_
 lib = ROOT / "lib" / ("rubberband.dll" if WINDOWS else "librubberband.so")
 assert lib.exists(), "run tools/build_rubberband.py first"
 assert (ROOT / "build/licenses/THIRD_PARTY.md").exists(), "run tools/collect_licenses.py first"
+sys.path.insert(0, str(ROOT))
+from tools.collect_licenses import system_libraries  # noqa: E402
 
 version_file = None
 if WINDOWS:
@@ -55,6 +57,8 @@ def wanted(name: str) -> bool:
 
 a.binaries = [b for b in a.binaries if wanted(b[0])]
 a.datas = [d for d in a.datas if wanted(d[0])]
+if not WINDOWS:                              # PyInstaller also packs libraries of the build computer
+    a.datas += [(f"licenses/system/{f.name}", str(f), "DATA") for f in system_libraries(b[1] for b in a.binaries)]
 
 exe = EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name="Sloreba" if WINDOWS else "sloreba",
           console=False, icon=str(ROOT / "assets/sloreba.ico") if WINDOWS else None, version=version_file)
