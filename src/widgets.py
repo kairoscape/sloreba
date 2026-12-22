@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from html import escape
+
 import numpy as np
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
 # Two palettes; C is the one in use. Painted widgets read C when they draw, so switching
 # theme (set_theme) and repainting changes everything at once.
@@ -51,6 +53,9 @@ QPushButton {{
     background: {c['surface_hi']}; border: none; border-radius: 10px; padding: 9px 16px;
 }}
 QPushButton:hover {{ background: {c['hover']}; }}
+QPushButton:focus, QToolButton:focus {{ border: 2px solid {c['accent']}; }}
+QPushButton[kind="primary"]:focus {{ border: 2px solid {c['text']}; }}
+QPushButton[kind="link"]:focus {{ border: none; text-decoration: underline; }}
 QPushButton:disabled {{ color: {c['disabled_text']}; background: {c['surface']}; }}
 QPushButton[kind="primary"] {{
     background: {c['accent']}; color: {c['accent_text']}; font-weight: 600; font-size: 15px;
@@ -74,7 +79,7 @@ QSlider::handle:horizontal {{
     background: {c['handle']}; border: 1px solid {c['handle_border']}; width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
 }}
 QSlider::handle:horizontal:hover {{ background: {c['handle_hover']}; }}
-QSlider:focus {{ outline: none; }}
+QSlider::handle:horizontal:focus {{ border: 2px solid {c['accent']}; }}
 
 QCheckBox {{ spacing: 10px; background: transparent; }}
 QCheckBox::indicator {{ width: 40px; height: 22px; border-radius: 11px; background: {c['line']}; }}
@@ -110,11 +115,16 @@ QListWidget::item:selected {{ background: {c['chip_on_bg']}; color: {c['text']};
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QFrame#sidebar {{ background: {c['surface']}; border: none; }}
 QLabel[role="album"] {{ font-size: 17px; font-weight: 600; }}
 QListWidget#tracks {{ background: transparent; }}
 QListWidget#tracks::item {{ border-radius: 8px; }}
 QListWidget#tracks::item:hover {{ background: {c['surface_hi']}; }}
+QFrame#mini {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 16px; }}
+QLabel[role="mini"] {{ font-size: 14px; font-weight: 600; }}
+QToolTip {{ background: {c['surface_hi']}; color: {c['text']}; border: 1px solid {c['line']}; padding: 5px; }}
+QListWidget#tracks:focus {{ border: none; }}
 QListWidget#tracks::item:selected {{ background: {c['playing_bg']}; }}
 """
 
@@ -127,6 +137,64 @@ def current_style() -> str:
 def set_role(widget: QtWidgets.QWidget, prop: str, value: str) -> QtWidgets.QWidget:
     widget.setProperty(prop, value)
     return widget
+
+
+def tip(widget, text: str) -> None:
+    """A tooltip with text from outside the app (names, paths): shown as is, never as HTML."""
+    widget.setToolTip(f"<qt>{escape(text)}</qt>")
+
+
+def plain(text: str = "", role: str | None = None) -> QtWidgets.QLabel:
+    """A label that shows its text as is. Qt would otherwise run HTML found in a song's title."""
+    label = QtWidgets.QLabel()
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    label.setText(text)
+    return set_role(label, "role", role) if role else label
+
+
+class ElidedLabel(QtWidgets.QWidget):
+    """One line of text that ends in "…" when there is no room, so it can never widen the window."""
+
+    def __init__(self, role: str = "", mode=QtCore.Qt.TextElideMode.ElideRight,
+                 align=QtCore.Qt.AlignmentFlag.AlignLeft, parent=None) -> None:
+        super().__init__(parent)
+        self._full, self._mode = "", mode
+        self._label = plain(role=role or None)
+        self._label.setAlignment(align | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self._label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._label)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Preferred)
+
+    def text(self) -> str:
+        return self._full
+
+    def setText(self, text: str) -> None:  # noqa: N802 - same name as QLabel's
+        self._full = " ".join(text.split())
+        tip(self, text)
+        self.updateGeometry()
+        self._fit()
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802
+        self._label.ensurePolished()
+        fm = self._label.fontMetrics()
+        return QtCore.QSize(fm.horizontalAdvance(self._full) + 4, fm.height() + 2)
+
+    def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802
+        return QtCore.QSize(20, self.sizeHint().height())
+
+    def _fit(self) -> None:
+        self._label.setText(self._label.fontMetrics().elidedText(self._full, self._mode, max(0, self.width())))
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._fit()
+
+    def changeEvent(self, e) -> None:  # noqa: N802
+        super().changeEvent(e)
+        if e.type() in (QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange):
+            self._fit()
 
 
 class Toggle(QtWidgets.QCheckBox):
@@ -147,12 +215,13 @@ class Toggle(QtWidgets.QCheckBox):
 
 
 class PlayButton(QtWidgets.QAbstractButton):
-    """Big round play/pause button."""
+    """Round play/pause button."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, size: int = 68) -> None:
         super().__init__(parent)
         self.playing = False
-        self.setFixedSize(68, 68)
+        self._k = size / 68
+        self.setFixedSize(size, size)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.setAccessibleName("Play")
@@ -173,7 +242,8 @@ class PlayButton(QtWidgets.QAbstractButton):
         p.setBrush(base)
         p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
         p.setBrush(QtGui.QColor(C["bg"]))
-        c = QtCore.QPointF(self.width() / 2, self.height() / 2)
+        p.scale(self._k, self._k)
+        c = QtCore.QPointF(34, 34)
         if self.playing:
             for dx in (-7, 3):
                 p.drawRoundedRect(QtCore.QRectF(c.x() + dx, c.y() - 11, 5, 22), 1.5, 1.5)
@@ -227,6 +297,132 @@ class SkipButton(QtWidgets.QAbstractButton):
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self.update()
+
+
+# Line icons on a 24 x 24 grid, drawn for this app.
+_ICONS = {
+    "shuffle": '<path d="M3 7h3.5c1.6 0 2.8.7 3.7 2l3.6 6c.9 1.3 2.1 2 3.7 2H21M3 17h3.5c1.6 0 2.8-.7 3.7-2l.3-.5'
+               'M13.5 9.5l.3-.5c.9-1.3 2.1-2 3.7-2H21M18 4l3 3-3 3M18 14l3 3-3 3"/>',
+    "repeat": '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M17 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4M7 21l-3-3 3-3"/>',
+    "repeat_one": '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M17 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4M7 21l-3-3 3-3'
+                  'M11 10.5l1.5-1v5"/>',
+    "volume": '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
+    "volume_low": '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6"/>',
+    "muted": '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/>',
+    "float": '<path d="M20 11V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h4M13 14h7a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/>',
+    "expand": '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+    "close": '<path d="M6 6l12 12M18 6L6 18"/>',
+}
+
+
+class IconButton(QtWidgets.QAbstractButton):
+    """A quiet round button with a line icon. Checked: in the accent colour, with a dot below."""
+
+    def __init__(self, icon: str, name: str, size: int = 36, parent=None) -> None:
+        super().__init__(parent)
+        self._icon = icon
+        self._on = False
+        self.setFixedSize(size, size)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(name)
+        self.setToolTip(name)
+
+    def set_state(self, icon: str, name: str, on: bool = False) -> None:
+        if (icon, name, on) != (self._icon, self.accessibleName(), self._on):
+            self._icon, self._on = icon, on
+            self.setAccessibleName(name)
+            self.setToolTip(name)
+            self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        w = self.width()
+        if self.underMouse() or self.hasFocus():
+            p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if self.hasFocus() else QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(C["surface_hi"]))
+            p.drawEllipse(self.rect().adjusted(1, 1, -2, -2))
+        color = C["accent"] if self._on else C["text"] if self.underMouse() else C["muted"]
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" '
+               f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{_ICONS[self._icon]}</g></svg>')
+        side = round(w * 0.56)
+        at = QtCore.QRectF((w - side) / 2, (w - side) / 2, side, side)
+        QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p, at)
+        if self._on:
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(C["accent"]))
+            p.drawEllipse(QtCore.QPointF(w / 2, w - 4.5), 1.8, 1.8)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            self.click()
+            return
+        super().keyPressEvent(e)
+
+
+class VolumeButton(IconButton):
+    """Volume: scroll over it, or click for a slider."""
+
+    changed = QtCore.Signal(float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__("volume", "Volume", parent=parent)
+        self._menu = QtWidgets.QMenu(self)
+        box = QtWidgets.QWidget()
+        lay = QtWidgets.QHBoxLayout(box)
+        lay.setContentsMargins(12, 8, 12, 8)
+        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 100)
+        self.slider.setFixedWidth(150)
+        self.slider.setAccessibleName("Volume")
+        self.slider.valueChanged.connect(self._on_change)
+        lay.addWidget(self.slider)
+        action = QtWidgets.QWidgetAction(self._menu)
+        action.setDefaultWidget(box)
+        self._menu.addAction(action)
+        self.clicked.connect(self._show)
+
+    def set_volume(self, v: float) -> None:
+        self.slider.setValue(round(v * 100))
+        self._sync()
+
+    def _on_change(self, i: int) -> None:
+        self._sync()
+        self.changed.emit(i / 100)
+
+    def _sync(self) -> None:
+        v = self.slider.value()
+        self.set_state("muted" if v == 0 else "volume_low" if v < 50 else "volume", f"Volume {v}%")
+
+    def _show(self) -> None:
+        size = self._menu.sizeHint()
+        self._menu.popup(self.mapToGlobal(QtCore.QPoint((self.width() - size.width()) // 2, -size.height() - 4)))
+        self.slider.setFocus()
+
+    def wheelEvent(self, e) -> None:  # noqa: N802
+        self.slider.setValue(self.slider.value() + (5 if e.angleDelta().y() > 0 else -5))
+        e.accept()
+
+
+class TrackList(QtWidgets.QListWidget):
+    """The album list. Keeps only the keys that move through it, so Space still plays/pauses."""
+
+    MINE = {QtCore.Qt.Key.Key_Up, QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Home, QtCore.Qt.Key.Key_End,
+            QtCore.Qt.Key.Key_PageUp, QtCore.Qt.Key.Key_PageDown, QtCore.Qt.Key.Key_Return,
+            QtCore.Qt.Key.Key_Enter}
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if e.key() in self.MINE:
+            super().keyPressEvent(e)
+        else:
+            e.ignore()
 
 
 class Waveform(QtWidgets.QWidget):
@@ -318,6 +514,8 @@ class SliderRow(QtWidgets.QWidget):
         self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self.slider.setRange(0, round((hi - lo) / step))
         self.slider.setAccessibleName(label)
+        self.slider.setMinimumHeight(26)                 # room for the whole knob
+        self.slider.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         self.value = set_role(QtWidgets.QLabel(), "role", "muted")
         self.value.setFixedWidth(64)
         self.value.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
