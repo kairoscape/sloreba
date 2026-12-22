@@ -11,6 +11,7 @@ import unittest
 import numpy as np
 
 from src.audio_io import EXPORT_PEAK, export_name, render
+from src.biquads import sosfilt
 from src.dsp import CEILING, FxChain, Moment, Params
 from src.stream import Reader
 
@@ -47,6 +48,30 @@ def dominant_hz(x: np.ndarray) -> float:
     seg = x[0, SR // 2: SR // 2 + SR]
     spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
     return float(np.argmax(spec) * SR / len(seg))
+
+
+class FilterTest(unittest.TestCase):
+    def test_same_as_the_difference_equation(self):
+        rng = np.random.default_rng(1)
+        x = rng.normal(size=(2, 700)).astype(np.float32)
+        sos = np.array([[0.5, 0.2, 0.1, 1, -0.9, 0.3], [1.1, -1.9, 0.9, 1, -1.7, 0.8]])
+        want = x.astype(np.float64)
+        for b0, b1, b2, _, a1, a2 in sos:
+            padded = np.pad(want, ((0, 0), (2, 0)))
+            y = np.zeros_like(padded)
+            for i in range(2, y.shape[1]):
+                y[:, i] = (b0 * padded[:, i] + b1 * padded[:, i - 1] + b2 * padded[:, i - 2]
+                           - a1 * y[:, i - 1] - a2 * y[:, i - 2])
+            want = y[:, 2:]
+        got, state = [], np.zeros((2, 2, 2))
+        for i in range(0, 700, 333):                         # the state carries on between blocks
+            y, state = sosfilt(sos, x[:, i:i + 333], state)
+            got.append(y)
+        np.testing.assert_allclose(np.concatenate(got, axis=1), want, rtol=1e-9, atol=1e-12)
+
+    def test_wrong_shapes_are_refused(self):
+        with self.assertRaises(ValueError):
+            sosfilt(np.zeros((1, 6)), np.zeros((2, 8)), np.zeros((2, 2, 2)))
 
 
 class FxChainTest(unittest.TestCase):

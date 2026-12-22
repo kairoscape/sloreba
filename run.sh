@@ -15,6 +15,8 @@ fi
 LIBS="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p)"
 if [ ! -f lib/librubberband.so ] && [[ "$LIBS" != *librubberband.so.* ]]; then
   ./.venv/bin/python tools/build_rubberband.py
+elif [ ! -f lib/libbiquads.so ]; then
+  ./.venv/bin/python tools/build_rubberband.py --filters
 fi
 
 exec ./.venv/bin/python -m src.main "$@"

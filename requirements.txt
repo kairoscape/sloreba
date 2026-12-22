@@ -6,9 +6,8 @@ PySide6-Essentials>=6.6
 # Effects (Freeverb reverb, MP3 read/write)
 pedalboard>=0.9.12
 
-# Filters, numerics
+# Numerics
 numpy>=1.24
-scipy>=1.11
 
 # Sound card output
 sounddevice>=0.4.6

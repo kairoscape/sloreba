@@ -20,7 +20,7 @@ if ($stale) {
     Copy-Item requirements.txt $marker
 }
 
-if (-not (Test-Path 'lib\rubberband.dll')) {
+if (-not (Test-Path 'lib\rubberband.dll') -or -not (Test-Path 'lib\biquads.dll')) {
     & $py tools\build_rubberband.py
     if ($LASTEXITCODE -ne 0) { throw 'Building Rubber Band failed (see above).' }
 }

@@ -53,9 +53,11 @@ QPushButton {{
     background: {c['surface_hi']}; border: none; border-radius: 10px; padding: 9px 16px;
 }}
 QPushButton:hover {{ background: {c['hover']}; }}
-QPushButton:focus, QToolButton:focus {{ border: 2px solid {c['accent']}; }}
-QPushButton[kind="primary"]:focus {{ border: 2px solid {c['text']}; }}
-QPushButton[kind="link"]:focus {{ border: none; text-decoration: underline; }}
+/* The focus ring takes its 2 px from the padding, not from the text. */
+QPushButton:focus {{ border: 2px solid {c['accent']}; padding: 7px 14px; }}
+QToolButton:focus {{ border: 2px solid {c['accent']}; padding: 4px 0; }}
+QPushButton[kind="primary"]:focus {{ border: 2px solid {c['text']}; padding: 12px 18px; }}
+QPushButton[kind="link"]:focus {{ border: none; text-decoration: underline; padding: 4px 2px; }}
 QPushButton:disabled {{ color: {c['disabled_text']}; background: {c['surface']}; }}
 QPushButton[kind="primary"] {{
     background: {c['accent']}; color: {c['accent_text']}; font-weight: 600; font-size: 15px;

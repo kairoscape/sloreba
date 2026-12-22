@@ -26,7 +26,7 @@ if WINDOWS:
             StringStruct("LegalCopyright", "Copyright (C) 2026 Kairoscape Innovations. GPL-3.0-or-later.")])]),
         VarFileInfo([VarStruct("Translation", [1033, 1200])])])
 
-binaries = [(str(lib), "lib")]
+binaries = [(str(lib), "lib"), (str(lib.with_name("biquads.dll" if WINDOWS else "libbiquads.so")), "lib")]
 if not WINDOWS:                              # Windows gets PortAudio from the sounddevice package
     import ctypes.util
     import subprocess
@@ -42,7 +42,7 @@ a = Analysis(
     datas=[(str(ROOT / "assets"), "assets"), (str(ROOT / "build/licenses"), "licenses"), (str(ROOT / "LICENSE"), ".")],
     hiddenimports=["av", "PySide6.QtNetwork", "PySide6.QtSvg"],
     runtime_hooks=[] if WINDOWS else [str(ROOT / "packaging/linux_portaudio.py")],
-    excludes=["tkinter", "test"]            # not unittest or pydoc: numpy and scipy import them,
+    excludes=["tkinter", "test"],           # not unittest or pydoc: numpy imports them
 )
 
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (2026-12-22)
+## 0.9.1 (2026-12-22)
 
 The first version for everyone, and the first with ready-made downloads.
 
@@ -12,12 +12,14 @@ The first version for everyone, and the first with ready-made downloads.
 - If your headphones disconnect, the music moves to the next speaker.
 - Plays .m4a, .aac and .opus without installing anything else.
 - Saved songs keep their title and artist.
+- Opens much faster than the first builds, and is a smaller download.
 - Windows installer and portable zip, Linux AppImage and tar.gz.
 
 ## Before that
 
 These versions were made for our own use and had no downloads. The code of each one is at its tag.
 
+- **0.9.0** (2026-12-22): the first build with the new name. It opened too slowly, so it was never released.
 - **0.5.0** (2026-12-19): play a whole folder, with the sound carried from song to song. Album sidebar and light mode.
 - **0.4.0** (2026-12-12): Windows version.
 - **0.3.0** (2026-10-09): rebuilt sound engine and window. Effects on part of a song.

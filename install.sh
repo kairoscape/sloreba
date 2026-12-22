@@ -69,7 +69,7 @@ else
     "$APP/.venv/bin/pip" install -q -r "$APP/requirements.txt"
     cp "$APP/requirements.txt" "$APP/.venv/requirements.installed"
   fi
-  if [ ! -f "$SRC/lib/librubberband.so" ]; then
+  if [ ! -f "$SRC/lib/librubberband.so" ] || [ ! -f "$SRC/lib/libbiquads.so" ]; then
     command -v g++ >/dev/null || command -v clang++ >/dev/null || need "a C++ compiler" g++
     "$APP/.venv/bin/python" "$SRC/tools/build_rubberband.py"
   fi

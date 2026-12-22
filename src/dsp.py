@@ -21,7 +21,8 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from pedalboard import Reverb
-from scipy.signal import sosfilt
+
+from .biquads import sosfilt
 
 MAX_BASS_DB = 15.0
 BASS_HZ = 150.0
@@ -109,7 +110,7 @@ PRESETS: dict[str, Params] = {
 }
 
 
-# --- RBJ cookbook biquads, as scipy "sos" rows [b0 b1 b2 a0 a1 a2] (normalised) ---------------
+# --- RBJ cookbook biquads, as "sos" rows [b0 b1 b2 a0 a1 a2] (normalised) ---------------
 def _sos(b0, b1, b2, a0, a1, a2) -> np.ndarray:
     return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
 
@@ -147,10 +148,10 @@ class _Filter:
 
     def __init__(self, sos: np.ndarray) -> None:
         self.sos = sos
-        self.zi = np.zeros((len(sos), 2, 2))
+        self.zi = np.zeros((2, len(sos), 2))
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
-        y, self.zi = sosfilt(self.sos, x, axis=-1, zi=self.zi)
+        y, self.zi = sosfilt(self.sos, x, self.zi)
         return y
 
 
