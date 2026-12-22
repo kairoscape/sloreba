@@ -221,6 +221,7 @@ def main() -> int:
     (OUT / "PortAudio.txt").write_text(PORTAUDIO, encoding="utf-8")
     (OUT / "Rubber Band").mkdir()
     shutil.copy2(copying, OUT / "Rubber Band" / "COPYING.txt")
+    shutil.copy2(ROOT / "assets" / "fonts" / "OFL.txt", OUT / "Cabin.txt")
     python_licence = next((p for p in (Path(sys.base_prefix) / "LICENSE.txt",
                                        *Path(sys.base_prefix).glob("lib/python3*/LICENSE.txt")) if p.exists()), None)
     if python_licence is None:
@@ -232,6 +233,7 @@ def main() -> int:
         (f"Python {platform.python_version()}", "PSF-2.0 (includes OpenSSL, Apache-2.0, and libffi, MIT)",
          f"https://www.python.org/downloads/release/python-{platform.python_version().replace('.', '')}/"),
         ("PortAudio", "MIT", "https://github.com/PortAudio/portaudio"),
+        ("Cabin (the typeface)", "OFL-1.1", "https://github.com/impallari/Cabin"),
         (f"PyInstaller {md.version('pyinstaller')} (start-up code)", "GPL-2.0-or-later with an exception for built apps",
          f"https://github.com/pyinstaller/pyinstaller/tree/v{md.version('pyinstaller')}"),
     ]

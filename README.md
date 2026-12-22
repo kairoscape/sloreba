@@ -13,6 +13,7 @@ When you like one, save it as an MP3.
 - **Sounds:** Slowed + Reverb, Deep Slowed, Nightcore, 8D Slowed, Underwater, or your own mix of speed,
   reverb, bass and pitch. Everything changes live.
 - **Effects on part of a song:** drop Underwater, Telephone or 8D on just the chorus.
+- **Looks the way you like:** six themes, light or dark, or make your own.
 - **Stays out of the way:** closes to the system tray, has a small floating player, and answers to the media
   keys on your keyboard (Windows).
 - **Private:** works offline, has no account, no ads and no tracking.
@@ -32,6 +33,28 @@ Everything is on the [Releases page](https://github.com/kairoscape/sloreba/relea
 certificate. Choose *More info*, then *Run anyway*. To be sure you have the real file, compare it with
 `SHA256SUMS.txt` on the same page.
 
+## Themes
+
+Open Settings (the cog, or Ctrl+,) to choose a theme or make your own from three colours.
+
+![The six themes that come with Sloreba](docs/themes.png)
+
+A theme is a small text file, so you can share yours or use someone else's: put it in the *Themes folder* that
+Settings opens. Only `accent` is needed; Sloreba works out the rest and keeps text readable.
+
+```json
+{
+  "name": "Ocean",
+  "accent": "#2DD4BF",
+  "accent2": "#38BDF8",
+  "background": "#0B1220"
+}
+```
+
+For more control, add `"dark": {…}` or `"light": {…}` with any of the colours in
+[ice.json](assets/themes/ice.json). Made a good one? [Send it in](CONTRIBUTING.md#adding-a-theme) and it can come
+with the app.
+
 ## Good to know
 
 - Plays MP3, FLAC, WAV, OGG, M4A, AAC, OPUS, WMA and AIFF. It can't open protected files from streaming apps.
@@ -47,6 +70,7 @@ certificate. Choose *More info*, then *Run anyway*. To be sure you have the real
 | Ctrl+O, Ctrl+Shift+O | Open a song, open a folder |
 | Ctrl+S | Save |
 | Ctrl+M | Floating player |
+| Ctrl+, | Settings |
 | Ctrl+Q | Quit |
 
 ## Your music

@@ -1,8 +1,19 @@
 # Changelog
 
+## 0.10.0 (2026-12-23)
+
+The first version for everyone.
+
+- New look: one soft window without a title bar. On Windows it takes on the colours of your wallpaper, like glass.
+- Themes: six to choose from in the new Settings window, and a maker for your own. A theme is a small text file,
+  so you can share it.
+- Much lighter: while a song plays, the window itself needs about 1% of one processor core.
+- The song's own work goes before other programs', so it keeps playing without gaps when your computer is busy.
+- The fade time of an effect can be read again.
+
 ## 0.9.1 (2026-12-22)
 
-The first version for everyone, and the first with ready-made downloads.
+The first version with ready-made downloads. It was not published.
 
 - New name: **Sloreba**, from SLOw, REverb and BAss. It was called Slowverb before.
 - Keeps playing from the system tray when you close the window.

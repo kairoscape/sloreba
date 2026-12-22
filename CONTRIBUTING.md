@@ -1,7 +1,7 @@
 # Working on Sloreba
 
 Bug reports and ideas are welcome as issues. For anything bigger than a fix, please open an issue first.
-Sloreba is meant to stay simple: one main thing per screen, no settings page.
+Sloreba is meant to stay simple: one main thing per screen, and only a few settings.
 
 ## Run from source
 
@@ -26,6 +26,12 @@ The first run downloads about 150 MB of Python packages into `.venv`.
 
 They need no speakers: `tests/fakes.py` has a pretend sound card. Please add a test with a fix.
 Use generated tones in tests, never real songs.
+
+## Adding a theme
+
+Make one in the app (Settings, *Make your own*), or write the file by hand: the README shows how. To offer it to
+everyone, copy it from your themes folder to `assets/themes/` as `your-theme.json` and open a pull request. The
+tests check that text stays readable on it, dark and light.
 
 ## Adding a new effect
 

@@ -1,4 +1,4 @@
-"""Make the README pictures in docs/, with generated tones instead of real songs.
+"""Make the README pictures in docs/, with generated tones and a made-up wallpaper: nothing of your own is in them.
 
     python tools/make_screenshots.py
 """
@@ -11,13 +11,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "xcb")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_SCALE_FACTOR", "1.25")
 
 import numpy as np  # noqa: E402
 from pedalboard.io import AudioFile  # noqa: E402
 from PySide6 import QtCore, QtGui  # noqa: E402
 
-from src import settings  # noqa: E402
+from src import desktop, frame, settings, themes  # noqa: E402
+from src.widgets import load_font  # noqa: E402
 from tests.fakes import Sandbox, app, pump  # noqa: E402
 
 NAMES = ("Intro", "Night drive", "Slow motion", "Echoes", "Last call", "Afterglow", "Neon rain", "Paper moon",
@@ -36,14 +38,72 @@ def tone(path: Path, seed: int, seconds: int = 40, sr: int = 22050) -> None:
         f.write(np.stack([0.8 * level * np.sin(2 * np.pi * 110 * t)] * 2).astype(np.float32))
 
 
+def wallpaper() -> QtGui.QImage:
+    image = QtGui.QImage(1920, 1080, QtGui.QImage.Format.Format_RGB32)
+    fade = QtGui.QLinearGradient(0, 0, 1500, 1080)
+    for at, color in ((0, "#1b2a6b"), (0.35, "#7b3fa0"), (0.62, "#f2785c"), (1, "#ffc371")):
+        fade.setColorAt(at, QtGui.QColor(color))
+    p = QtGui.QPainter(image)
+    p.fillRect(image.rect(), fade)
+    p.end()
+    return image
+
+
+def grab_themes(w) -> None:
+    """Every theme that comes with the app, three in a row, dark and light by turns."""
+    shots = []
+    for i, theme in enumerate(themes.included()):
+        settings.set_theme_name("light" if i % 2 else "dark")
+        w._apply_theme(theme)
+        pump(seconds=0.15)
+        shots.append((theme.name, rounded(w)))
+    wide, high, gap = 560, 448, 24
+    sheet = QtGui.QImage(3 * wide + 2 * gap, 2 * (high + 44) + gap, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    sheet.fill(QtCore.Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(sheet)
+    font = QtGui.QFont("Cabin")
+    font.setPixelSize(22)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QtGui.QColor("#7D8694"))                  # readable on GitHub's light and dark pages
+    for i, (name, shot) in enumerate(shots):
+        spot = QtCore.QRect((i % 3) * (wide + gap), (i // 3) * (high + 44 + gap), wide, high)
+        p.drawImage(spot, shot.scaled(spot.size(), QtCore.Qt.AspectRatioMode.IgnoreAspectRatio,
+                                      QtCore.Qt.TransformationMode.SmoothTransformation))
+        p.drawText(spot.translated(0, high).adjusted(0, 0, 0, 44 - high), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+    p.end()
+    sheet.save(str(ROOT / "docs" / "themes.png"))
+
+
+def rounded(widget) -> QtGui.QImage:
+    """A picture of it with the corners Windows gives it."""
+    shot = widget.grab().toImage()
+    shot.setDevicePixelRatio(1)
+    out = QtGui.QImage(shot.size(), QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(QtCore.Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(out)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    p.setPen(QtCore.Qt.PenStyle.NoPen)
+    p.setBrush(QtGui.QBrush(shot))
+    p.drawRoundedRect(out.rect(), 14, 14)
+    p.end()
+    return out
+
+
 def grab(widget, name: str) -> None:
     pump(seconds=0.15)
-    widget.grab().save(str(ROOT / "docs" / f"{name}.png"))
+    rounded(widget).save(str(ROOT / "docs" / f"{name}.png"))
 
 
 def main() -> None:
     app().setWindowIcon(QtGui.QIcon(str(ROOT / "assets/sloreba.svg")))
+    load_font()
+    # Glass as on Windows, but drawn in memory: nothing appears on the screen or reads the real desktop.
+    frame._native = lambda: True
+    frame.GlassWindow.dress = lambda self, dark: self.update()
+    frame.GlassWindow.set_up_glass = lambda self, resizable=True: setattr(self, "_follow", QtCore.QTimer(self))
     with Sandbox() as box:
+        desktop.desktop._take(desktop.blurred(wallpaper()))
         album = box.dir / "Late Night Drive"
         for i, name in enumerate(NAMES, 1):
             tone(album / f"{i:02d} {name}.wav", i)
@@ -62,6 +122,7 @@ def main() -> None:
         w.mini.hide()
         w._toggle_theme()
         grab(w, "light")
+        grab_themes(w)
 
 
 if __name__ == "__main__":

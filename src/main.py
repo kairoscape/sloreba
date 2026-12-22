@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import settings
+from . import settings, themes
 from .about import log_folder
 from .app import ICON, MAKER, NAME, SLUG, VERSION
 from .main_window import MainWindow
@@ -136,12 +136,15 @@ def _check() -> int:
     t = np.arange(44100) / 44100
     song = np.stack([np.sin(2 * np.pi * 220 * t) * 0.3] * 2).astype(np.float32)
     out = render(song, 44100, Params(speed=0.85, reverb=0.4, bass=0.3))
+    load_font()
+    font = QtGui.QFontInfo(QtGui.QFont("Cabin")).family() == "Cabin"
+    looks = len(themes.included())
     window = MainWindow()                    # builds every screen, without showing it
     window.player.close()
     sound = _sound_library()
-    ok = out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok"
+    ok = out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok" and font and looks >= 6
     print(f"{NAME} {VERSION}: {'ok' if ok else 'BROKEN'}, every format: {can_decode_everything()}, "
-          f"sound library: {sound}", flush=True)
+          f"sound library: {sound}, font: {font}, themes: {looks}", flush=True)
     _end(0 if ok else 1)
     return 1
 
