@@ -145,7 +145,12 @@ def _send(message: str) -> bytes:
         ctypes.windll.user32.AllowSetForegroundWindow(-1)       # let the open window come forward
     socket.write(message.encode() + b"\n")
     socket.waitForBytesWritten(1000)
-    return bytes(socket.readAll().data()) if socket.waitForReadyRead(5000) else b""
+    # The answer can be here already: waiting for more would then miss it.
+    until = time.monotonic() + 5
+    while not socket.canReadLine() and (left := until - time.monotonic()) > 0:
+        if not socket.waitForReadyRead(max(1, int(left * 1000))):
+            break
+    return bytes(socket.readAll().data())
 
 
 class Listener(QtCore.QObject):

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtNetwork
 
 from src import main, single
 
@@ -128,6 +128,19 @@ class SingleTest(unittest.TestCase):
         with mock.patch.object(single, "_owned", lambda lock: next(answers, None) is None and real(lock)), \
                 mock.patch.object(single, "hand_over", side_effect=[False] * 6 + [True]):
             self.assertIsNone(single.become_the_app("song"))
+
+    def test_an_answer_that_comes_early_is_heard(self):
+        self.running("idle")
+        real = QtNetwork.QLocalSocket.waitForBytesWritten
+
+        def slow(socket, ms):                                    # the answer is there before we listen for it
+            real(socket, ms)
+            return socket.waitForReadyRead(5000)
+
+        with mock.patch.object(QtNetwork.QLocalSocket, "waitForBytesWritten", slow):
+            start = time.monotonic()
+            self.assertTrue(single.hand_over("song"))
+        self.assertLess(time.monotonic() - start, 4)
 
     def test_four_at_once(self):
         for _ in range(3):
