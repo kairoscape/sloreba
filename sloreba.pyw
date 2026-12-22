@@ -1,4 +1,4 @@
-"""Slowverb launcher: what PyInstaller builds into Slowverb.exe (see install.ps1).
+"""Sloreba launcher: what PyInstaller builds into Sloreba.exe (see install.ps1).
 
 The .pyw ending means double-clicking it on Windows opens no console window.
 """

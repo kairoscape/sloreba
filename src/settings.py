@@ -1,18 +1,20 @@
-"""What Slowverb remembers between runs: where songs are saved, the sound you last set, and the
-last folder you opened.
+"""What Sloreba remembers between runs: where songs are saved, the sound you last set, the last
+folder you opened, and how the player is set up.
 
 Stored in a plain .ini file (not the registry), so it is easy to read and to reset:
-  Windows: %APPDATA%\\Kairoscape\\Slowverb.ini     Linux: ~/.config/Kairoscape/Slowverb.ini
+  Windows: %APPDATA%\\Kairoscape\\Sloreba.ini     Linux: ~/.config/Kairoscape/Sloreba.ini
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
+from .app import MAKER, NAME
 from .audio_io import default_save_dir
 from .dsp import Params
 
@@ -22,8 +24,49 @@ _KEY_LAST_FOLDER = "play/last_folder"
 _KEY_THEME = "look/theme"
 
 
-def _store() -> QSettings:
-    return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "Kairoscape", "Slowverb")
+def _store(name: str = NAME) -> QSettings:
+    return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, MAKER, name)
+
+
+def adopt_old_settings() -> None:
+    """Before version 0.9 the app was called Slowverb: carry its settings over, once."""
+    new, old = _store(), _store("Slowverb")
+    if not new.allKeys() and old.allKeys():
+        for key in old.allKeys():
+            new.setValue(key, old.value(key))
+        new.sync()
+
+
+# --- simple values: name -> default. Read with get(), changed with put(). -------------------
+_SIMPLE = {
+    "play/volume": 1.0,
+    "play/shuffle": False,
+    "play/repeat": "off",               # "off", "all" or "one"
+    "window/close_to_tray": True,
+    "window/tray_explained": False,
+    "window/size": "",                  # "900x800"
+    "window/mini_position": "",         # "x,y"
+}
+
+
+def get(key: str):
+    default = _SIMPLE[key]
+    try:
+        return _store().value(key, default, type(default))
+    except (TypeError, ValueError, SystemError):    # a hand-edited, broken value
+        return default
+
+
+def put(key: str, value) -> None:
+    s = _store()
+    s.setValue(key, type(_SIMPLE[key])(value))
+    s.sync()
+
+
+def pair(key: str) -> tuple[int, int] | None:
+    """Two whole numbers saved as "900x800" or "10,-20"."""
+    m = re.fullmatch(r"(-?\d{1,5})[x,](-?\d{1,5})", get(key))
+    return (int(m[1]), int(m[2])) if m else None
 
 
 def save_dir() -> Path:

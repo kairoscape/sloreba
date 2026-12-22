@@ -16,15 +16,15 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from pylibrb import Option, RubberBandStretcher
 
+from . import rubberband as rb_lib
 from .dsp import Params
 
 _RB_OPTIONS = (
-    Option.PROCESS_REALTIME
-    | Option.ENGINE_FINER
-    | Option.CHANNELS_TOGETHER
-    | Option.PitchHighConsistency
+    rb_lib.PROCESS_REALTIME
+    | rb_lib.ENGINE_FINER
+    | rb_lib.CHANNELS_TOGETHER
+    | rb_lib.PITCH_HIGH_CONSISTENCY
 )
 _SINC_HALF_TAPS = 16
 
@@ -55,23 +55,23 @@ class Reader:
         self._src_done = False
         self._rate = 1.0
         self._speed = 1.0
-        self._rb: RubberBandStretcher | None = None
+        self._rb: rb_lib.Stretcher | None = None
         self._drop = 0
         if self.topology[1]:
-            self._rb = RubberBandStretcher(sr, 2, _RB_OPTIONS)
+            self._rb = rb_lib.Stretcher(sr, 2, _RB_OPTIONS)
         self.set_params(params)
         if self._rb is not None:
-            pad = self._rb.get_preferred_start_pad()
+            pad = self._rb.preferred_start_pad()
             self._rb.process(np.zeros((2, pad), np.float32))
-            self._drop = self._rb.get_start_delay()
+            self._drop = self._rb.start_delay()
 
     def set_params(self, p: Params) -> None:
         """Speed/pitch within the same topology. Call from the thread that calls pull()."""
         self._speed = p.speed
         self._rate = p.speed if self.topology[0] else 1.0
         if self._rb is not None:
-            self._rb.time_ratio = 1.0 / p.speed if p.keep_pitch else 1.0
-            self._rb.pitch_scale = 2 ** (p.pitch / 12)
+            self._rb.set_time_ratio(1.0 / p.speed if p.keep_pitch else 1.0)
+            self._rb.set_pitch_scale(2 ** (p.pitch / 12))
 
     # --- stage 1: read the source at `rate` -----------------------------------------------
     def _read(self, n: int) -> np.ndarray:
@@ -121,7 +121,7 @@ class Reader:
         else:
             rb = self._rb
             while rb.available() < n + self._drop and not self._src_done:
-                chunk = self._read(max(rb.get_samples_required(), 512))
+                chunk = self._read(max(rb.samples_required(), 512))
                 rb.process(chunk, final=self._src_done)
             if self._drop:
                 take = min(self._drop, max(rb.available(), 0))

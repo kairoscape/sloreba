@@ -1,4 +1,4 @@
-# Slowverb
+# Sloreba
 
 Make **slowed + reverb**, **bass boosted**, **nightcore** and **8D** versions of your songs on
 Linux and Windows. Pick a song, find the sound by ear while it plays, and save it.
@@ -9,16 +9,16 @@ Linux and Windows. Pick a song, find the sound by ear while it plays, and save i
 .\install.ps1
 ```
 
-This builds `Slowverb.exe` (PyInstaller, about 2 minutes), copies it to
-`%LOCALAPPDATA%\Programs\Slowverb`, adds **Slowverb** to the Start menu, and adds it to
+This builds `Sloreba.exe` (PyInstaller, about 2 minutes), copies it to
+`%LOCALAPPDATA%\Programs\Sloreba`, adds **Sloreba** to the Start menu, and adds it to
 "Open with" for audio files (it never becomes the default player). No admin rights needed.
 Run it again after changing the code to update, `.\install.ps1 -Remove` to uninstall (saved
-songs are kept), or `.\install.ps1 -BuildOnly` to only build into `build\dist\Slowverb`.
+songs are kept), or `.\install.ps1 -BuildOnly` to only build into `build\dist\Sloreba`.
 
 For development, `.\run.ps1 [song]` runs straight from this folder. The first run of either
 script sets up `.venv` (about 100 MB to download, mostly Qt).
 
-Playback uses WASAPI for low delay. `assets\slowverb.ico` is made from the SVG
+Playback uses WASAPI for low delay. `assets\sloreba.ico` is made from the SVG
 with `python tools\make_icon.py`.
 
 ## Install on Linux (adds it to your app menu)
@@ -27,8 +27,8 @@ with `python tools\make_icon.py`.
 ./install.sh
 ```
 
-This copies the app to `~/.local/share/slowverb`, gives it its own Python environment, and
-adds **Slowverb** with its icon to the app menu. It also appears under "Open With" for audio
+This copies the app to `~/.local/share/sloreba`, gives it its own Python environment, and
+adds **Sloreba** with its icon to the app menu. It also appears under "Open With" for audio
 files. Run `./install.sh` again after changing the code to update it, or
 `./install.sh --remove` to uninstall it (saved songs are kept).
 
@@ -43,14 +43,14 @@ For development, `./run.sh [song]` runs straight from this folder.
   8D Audio.
 - **Play a whole folder (an album):** "or play a whole folder" on the start screen,
   **Open folder…** in the song list, Ctrl+Shift+O, drop a folder on the window, or right-click a
-  folder in Explorer > **Play in Slowverb** (Windows 11: *Show more options* first).
+  folder in Explorer > **Play in Sloreba** (Windows 11: *Show more options* first).
   - Songs play one after another in track order (2 before 10, CD1 before CD2), the next one
     decoded ahead so it starts without a gap. Unreadable files are skipped.
   - ⏮ / ⏭ beside the play button (or P / N). ⏮ a few seconds into a song restarts it.
   - A sidebar lists the album you're in, with the playing song marked; click any song to play it.
     Opening a single song puts the songs from its folder in the sidebar too.
 - **The sound carries on.** Whatever speed, reverb, bass, pitch and effects you set stays on for
-  the next song and the one after, and is remembered when you close and reopen Slowverb. Change it
+  the next song and the one after, and is remembered when you close and reopen Sloreba. Change it
   any time; the new sound is what plays from then on. Moments are the exception: they belong to
   the song they were placed on.
 - **Moments: effects on part of the song.** While the song plays, press **+ Add effect** to
@@ -62,13 +62,13 @@ For development, `./run.sh [song]` runs straight from this folder.
   - Times are shown as heard. Moments are pinned to the music itself, so they stay on the same
     part of the song when you change the speed.
 - **Saving:** 320 kbps MP3, brought up to full loudness (-1 dBFS peak) without distortion.
-  - Saves to `Music/Slowverb` on this computer by default. If Windows moved Music into
-    OneDrive, the default is the local `%USERPROFILE%\Music\Slowverb` instead, so nothing is
+  - Saves to `Music/Sloreba` on this computer by default. If Windows moved Music into
+    OneDrive, the default is the local `%USERPROFILE%\Music\Sloreba` instead, so nothing is
     uploaded unless you choose a synced folder (the app then says "uploads to OneDrive").
   - **Change** under the Save button picks any folder; it is remembered in
-    `%APPDATA%\Kairoscape\Slowverb.ini` (`~/.config/Kairoscape/Slowverb.ini` on Linux).
+    `%APPDATA%\Kairoscape\Sloreba.ini` (`~/.config/Kairoscape/Sloreba.ini` on Linux).
 - **Song list:** finds music in Music, Downloads and the folder around your save folder
-  (save to `D:\My Music\Music\Slowverb` and `D:\My Music\Music` is listed too). Songs that are
+  (save to `D:\My Music\Music\Sloreba` and `D:\My Music\Music` is listed too). Songs that are
   only in OneDrive are listed by name without being downloaded. You can also browse to any file,
   drag a file onto the window, or open one from the file manager.
 - **Light and dark mode:** follows Windows' setting until you pick one with the link at the bottom

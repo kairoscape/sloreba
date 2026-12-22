@@ -1,3 +1,3 @@
-"""Slowed + Reverb + Bass Boost maker — a free local audio editor."""
+"""Sloreba: slowed, reverb and bass for the songs you already have."""
 
-__version__ = "0.1.0"
+__version__ = "0.9.0"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Slowverb straight from this folder (for development). To add it to your app menu,
+# Run Sloreba straight from this folder (for development). To add it to your app menu,
 # use ./install.sh instead.
 set -euo pipefail
 cd "$(dirname "$0")"

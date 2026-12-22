@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
+import importlib.util
 import os
 import re
-import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -14,6 +16,7 @@ from typing import Callable
 import numpy as np
 from pedalboard.io import AudioFile
 
+from .app import NAME
 from .dsp import EFFECTS, FxChain, Params
 from .stream import Reader, song_times
 
@@ -23,7 +26,7 @@ MAX_EXPORT_GAIN = 4.0             # never more than +12 dB of make-up gain
 
 
 WINDOWS = sys.platform == "win32"
-# Keep ffmpeg from flashing a console window when the app runs without one (Slowverb.exe).
+# Keep ffmpeg from flashing a console window when the app runs without one (Sloreba.exe).
 _NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
 
 
@@ -66,16 +69,16 @@ def is_synced(path: Path, roots: list[Path] | None = None) -> bool:
 
 
 def default_save_dir(music: Path = MUSIC_DIR, roots: list[Path] | None = None) -> Path:
-    """Music/Slowverb, unless Windows moved Music into OneDrive: then the local Music folder in
+    """Music/Sloreba, unless Windows moved Music into OneDrive: then the local Music folder in
     the user's home, so saving never uploads anything unless the user picks a synced folder."""
     if is_synced(music, roots):
-        return Path.home() / "Music" / "Slowverb"
-    return music / "Slowverb"
+        return Path.home() / "Music" / "Sloreba"
+    return music / "Sloreba"
 
 
 def search_dirs(save_dir: Path | None = None) -> list[Path]:
     """Where the song list looks: Music, Downloads, and the folder around the save folder
-    (so picking D:\\My Music\\Music\\Slowverb also lists D:\\My Music\\Music). Never a whole drive
+    (so picking D:\\My Music\\Music\\Sloreba also lists D:\\My Music\\Music). Never a whole drive
     or the whole home folder."""
     dirs = list(SEARCH_DIRS)
     if save_dir is not None:
@@ -90,7 +93,7 @@ def search_dirs(save_dir: Path | None = None) -> list[Path]:
     return out
 
 
-def _cloud_only(path: str) -> bool:
+def cloud_only(path: str) -> bool:
     if not WINDOWS:
         return False
     try:
@@ -109,41 +112,183 @@ def pretty_dir(path: Path | str) -> str:
 
 
 # --- loading -------------------------------------------------------------------------------
+MAX_SR = 48000                    # higher rates only cost memory and processor time here
+LONG_SONG = 20 * 60               # seconds; past this the next song is not decoded ahead
+
+# How much of each extra channel goes into left and right, by channel count (WAV/FLAC order).
+_C = 10 ** (-3 / 20)
+_DOWNMIX = {
+    3: ([1, 0, _C], [0, 1, _C]),
+    4: ([1, 0, _C, 0], [0, 1, 0, _C]),
+    5: ([1, 0, _C, _C, 0], [0, 1, _C, 0, _C]),
+    6: ([1, 0, _C, 0, _C, 0], [0, 1, _C, 0, 0, _C]),
+    8: ([1, 0, _C, 0, _C, 0, _C, 0], [0, 1, _C, 0, 0, _C, 0, _C]),
+}
+
+
+class SongError(Exception):
+    """Why a song can't be opened or saved, in words meant for the person using the app."""
+
+
 def load_audio(path: str) -> tuple[np.ndarray, int]:
-    """Decode any audio file -> (float32 stereo array (2, N), sample rate)."""
+    """Decode any audio file -> (float32 stereo array (2, N), sample rate up to 48 kHz)."""
+    try:
+        audio, sr = _decode(path)
+        return _fit(audio, sr)
+    except MemoryError:
+        raise SongError("This one is too long for this computer's memory.") from None
+
+
+def _decode(path: str) -> tuple[np.ndarray, int]:
+    if not os.path.isfile(path):
+        raise SongError("The file isn't there any more.")
+    guess = None
     try:
         with AudioFile(path) as f:
-            audio = f.read(f.frames)
-            sr = int(f.samplerate)
-    except Exception:  # noqa: BLE001 — formats pedalboard can't read here (m4a, opus...)
-        audio, sr = _ffmpeg_decode(path)
+            audio, sr = f.read(f.frames), int(f.samplerate)
+        # Some variable-bitrate MP3s don't say how long they are, and would be cut short here.
+        if getattr(f, "exact_duration_known", True):
+            if audio.shape[-1]:
+                return audio, sr
+        else:
+            guess = audio, sr
+    except MemoryError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - formats pedalboard can't read here (m4a, opus...)
+        print(f"pedalboard can't read {path}: {exc}", file=sys.stderr)
+    for decode in (_av_decode, _ffmpeg_decode):
+        try:
+            got = decode(path)
+        except MemoryError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - try the next decoder
+            print(f"{decode.__name__} can't read {path}: {exc}", file=sys.stderr)
+            continue
+        if got is not None and got[0].shape[1]:
+            return got
+    if guess is not None and guess[0].shape[-1]:
+        return guess
+    ext = Path(path).suffix.lower()
+    if ext in {".m4a", ".aac", ".opus", ".webm"} and not can_decode_everything():
+        raise SongError(f"Playing {ext} files needs ffmpeg, which isn't on this computer.")
+    raise SongError("The file is damaged, or it isn't music.")
+
+
+def _fit(audio: np.ndarray, sr: int) -> tuple[np.ndarray, int]:
+    """Any channel count and sample rate -> stereo at 48 kHz or less."""
     if audio.ndim == 1:
         audio = audio[np.newaxis, :]
-    if audio.shape[0] == 1:
+    channels = audio.shape[0]
+    if channels == 1:
         audio = np.repeat(audio, 2, axis=0)
-    elif audio.shape[0] > 2:
-        audio = audio[:2]
-    return np.ascontiguousarray(audio, dtype=np.float32), sr
+    elif channels > 2:
+        mix = _DOWNMIX.get(channels)
+        if mix is None:
+            audio = audio[:2]
+        else:
+            audio = (np.array(mix, np.float32) @ audio).astype(np.float32)
+            peak = float(np.abs(audio).max()) if audio.size else 0.0
+            if peak > 1:
+                audio /= peak
+    audio = np.ascontiguousarray(audio, dtype=np.float32)
+    return _resample(audio, sr, MAX_SR) if sr > MAX_SR else (audio, sr)
 
 
-def _ffmpeg_decode(path: str, sr: int = 44100) -> tuple[np.ndarray, int]:
-    if not shutil.which("ffmpeg"):
-        raise RuntimeError("This file type needs ffmpeg, which isn't installed.")
+def _resample(audio: np.ndarray, sr: int, to: int) -> tuple[np.ndarray, int]:
+    from pedalboard.io import StreamResampler
+
+    rs = StreamResampler(sr, to, 2)
+    return np.concatenate([rs.process(audio), rs.process(None)], axis=1), to
+
+
+def _av_decode(path: str) -> tuple[np.ndarray, int] | None:
+    """PyAV (ffmpeg's decoders as a library): in the packaged app, optional from source."""
+    try:
+        import av
+    except ImportError:
+        return None
+    parts = []
+    # Local files only: a playlist dressed up as a song must not reach the network.
+    with av.open(os.path.abspath(path), options={"protocol_whitelist": "file"}) as c:
+        if not c.streams.audio:
+            return None
+        stream = c.streams.audio[0]
+        sr = min(int(stream.rate or 44100), MAX_SR)
+        to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=sr)
+        for frame in c.decode(stream):
+            parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
+        parts += [f.to_ndarray() for f in to_stereo.resample(None)]
+    return (np.concatenate(parts, axis=1), sr) if parts else None
+
+
+def _find_ffmpeg() -> str | None:
+    """ffmpeg's full path. Unlike shutil.which on Windows, never one lying in the current
+    folder: that can be Downloads."""
+    name = "ffmpeg.exe" if WINDOWS else "ffmpeg"
+    here = os.path.normcase(os.path.abspath(os.getcwd()))
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not os.path.isabs(folder) or os.path.normcase(os.path.abspath(folder)) == here:
+            continue
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def can_decode_everything() -> bool:
+    return importlib.util.find_spec("av") is not None or _find_ffmpeg() is not None
+
+
+def _ffmpeg_decode(path: str, sr: int = 44100) -> tuple[np.ndarray, int] | None:
+    ffmpeg = _find_ffmpeg()
+    if ffmpeg is None:
+        return None
     proc = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
+        [ffmpeg, "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", os.path.abspath(path),
+         "-vn", "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
         capture_output=True,
         **_NO_WINDOW,
     )
     if proc.returncode != 0 or not proc.stdout:
-        raise RuntimeError(proc.stderr.decode(errors="replace").strip() or "Couldn't read this file.")
+        raise RuntimeError(proc.stderr.decode(errors="replace").strip()[:500] or "no audio")
     return np.frombuffer(proc.stdout, np.float32).reshape(-1, 2).T.copy(), sr
+
+
+def worth_preparing(path: str) -> bool:
+    """Decode this song ahead of time? Not if that downloads it from the cloud, or if it is so
+    long that two songs in memory would hurt."""
+    if cloud_only(path):
+        return False
+    try:
+        from mutagen import File as TagFile
+
+        return float(getattr(getattr(TagFile(path), "info", None), "length", 0) or 0) < LONG_SONG
+    except Exception:  # noqa: BLE001 - odd tags say nothing about the audio
+        return True
+
+
+def read_tags(path: str) -> tuple[str, str | None]:
+    """(title, artist); the file name when there is no title."""
+    title = artist = None
+    try:
+        from mutagen import File as TagFile
+
+        tags = TagFile(path, easy=True)
+        if tags is not None:
+            title = (tags.get("title") or [None])[0]
+            artist = (tags.get("artist") or [None])[0]
+    except Exception:  # noqa: BLE001
+        pass
+    title = (title or "").strip() or Path(path).stem.strip() or "Untitled"
+    return title, (artist or "").strip() or None
 
 
 # --- folders (albums) ----------------------------------------------------------------------
 def _natural_key(path: Path, root: Path) -> list:
     """'2 Song' before '10 Song', case ignored, subfolders (CD1, CD2) in order."""
     rel = str(path.relative_to(root)).casefold()
-    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", rel)]
+    return [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", rel)]
 
 
 def folder_songs(folder: str | Path, recursive: bool = True) -> list[str]:
@@ -191,7 +336,7 @@ def scan_library(dirs: list[Path] | None = None) -> list[Song]:
                 seen.add(real)
                 title, artist, seconds = None, None, 0.0
                 try:
-                    if _cloud_only(path):
+                    if cloud_only(path):
                         raise LookupError("cloud-only: don't download it just for tags")
                     tags = TagFile(path, easy=True)
                     if tags is not None:
@@ -210,8 +355,9 @@ def scan_library(dirs: list[Path] | None = None) -> list[Song]:
 # --- export --------------------------------------------------------------------------------
 def export_name(source: str, p: Params) -> str:
     """'Song (0.85x reverb bass).mp3' — safe for any file system."""
-    base = re.sub(r"[\\/:*?\"<>|]", "_", source.strip())
-    base = re.sub(r"\s+", " ", base).strip()[:80] or "audio"
+    base = re.sub(r"[\\/:*?\"<>|\x00-\x1f\x7f]", "_", source.strip())
+    base = re.sub(r"\s+", " ", base).strip()[:80]
+    base = base.encode()[:150].decode(errors="ignore").strip() or "audio"   # names are limited in bytes
     tags = []
     if abs(p.speed - 1) > 1e-3:
         tags.append(f"{p.speed:.2f}x")
@@ -275,18 +421,68 @@ def render(
     return out
 
 
-def save_mp3(audio: np.ndarray, sr: int, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if sr > 48000:                                  # MP3 tops out at 48 kHz
-        from pedalboard.io import StreamResampler
-
-        rs = StreamResampler(sr, 48000, 2)
-        audio = np.concatenate([rs.process(audio), rs.process(None)], axis=1)
-        sr = 48000
-    tmp = path.with_name(f".{path.stem}.part.mp3")
+def save_mp3(
+    audio: np.ndarray,
+    sr: int,
+    path: Path,
+    title: str = "",
+    artist: str | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> bool:
+    """False (and no file) if cancelled. The file only gets its real name once it is complete."""
+    if sr > MAX_SR:                                 # MP3 tops out at 48 kHz
+        audio, sr = _resample(audio, sr, MAX_SR)
+    tmp = path.with_name(f".{path.stem}{_PART}")
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with AudioFile(str(tmp), "w", samplerate=sr, num_channels=2, quality="320K") as f:
-            f.write(audio)
+            for i in range(0, audio.shape[1], sr * 5):
+                if cancelled():
+                    break
+                f.write(audio[:, i:i + sr * 5])
+        if cancelled():
+            return False
+        _write_tags(tmp, title, artist)
         tmp.replace(path)
+        return True
+    except PermissionError:
+        raise SongError(f"Windows won't let {NAME} write to {path.parent}. Pick another folder."
+                        if WINDOWS else f"{path.parent} is read-only. Pick another folder.") from None
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
+            raise SongError("The disk is full.") from None
+        raise SongError(f"The folder {path.parent} can't be written to. Pick another folder.") from exc
+    except RuntimeError as exc:                     # the MP3 writer stopped half way
+        raise SongError("The song couldn't be written. The disk may be full.") from exc
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+_PART = ".part.mp3"
+
+
+def _write_tags(path: Path, title: str, artist: str | None) -> None:
+    try:
+        from mutagen.easyid3 import EasyID3
+
+        tags = EasyID3()
+        if title:
+            tags["title"] = title
+        if artist:
+            tags["artist"] = artist
+        tags.save(str(path))
+    except Exception as exc:  # noqa: BLE001 - a song without tags is still a song
+        print(f"couldn't write tags: {exc}", file=sys.stderr)
+
+
+def clean_leftovers(folder: Path, older_than: float = 3600) -> None:
+    """Remove half-written files from a save that was cut off (power cut, crash)."""
+    try:
+        for p in folder.glob(f".*{_PART}"):
+            if time.time() - p.stat().st_mtime > older_than:
+                p.unlink()
+    except OSError:
+        pass

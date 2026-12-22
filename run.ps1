@@ -1,5 +1,5 @@
-# Run Slowverb straight from this folder (for development) on Windows.
-# To build Slowverb.exe and add it to the Start menu, use .\install.ps1 instead.
+# Run Sloreba straight from this folder (for development) on Windows.
+# To build Sloreba.exe and add it to the Start menu, use .\install.ps1 instead.
 #
 #   .\run.ps1 [song]
 # Not 'Stop': Windows PowerShell 5.1 would treat pip's stderr notes as errors. Exit codes are checked.

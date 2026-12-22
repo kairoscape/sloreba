@@ -1,4 +1,4 @@
-"""Build assets/slowverb.ico (Windows app icon) from assets/slowverb.svg.
+"""Build assets/sloreba.ico (Windows app icon) from assets/sloreba.svg.
 
     python tools/make_icon.py
 
@@ -35,7 +35,7 @@ def png_bytes(renderer: QtSvg.QSvgRenderer, size: int) -> bytes:
 
 def main() -> int:
     app = QtGui.QGuiApplication(sys.argv)  # noqa: F841 — Qt needs one to render
-    renderer = QtSvg.QSvgRenderer(str(ROOT / "assets" / "slowverb.svg"))
+    renderer = QtSvg.QSvgRenderer(str(ROOT / "assets" / "sloreba.svg"))
     images = [png_bytes(renderer, s) for s in SIZES]
 
     # ICO: 6-byte header, a 16-byte entry per image, then the PNG data.
@@ -47,7 +47,7 @@ def main() -> int:
         offset += len(data)
     for data in images:
         out += data
-    target = ROOT / "assets" / "slowverb.ico"
+    target = ROOT / "assets" / "sloreba.ico"
     target.write_bytes(out)
     print(f"Wrote {target} ({len(out) // 1024} KB, sizes {SIZES})")
     return 0

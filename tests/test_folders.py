@@ -17,15 +17,15 @@ ONEDRIVE = HOME / "OneDrive"
 class SaveFolderTest(unittest.TestCase):
     def test_music_in_onedrive_saves_locally_instead(self):
         got = default_save_dir(ONEDRIVE / "Music", roots=[ONEDRIVE])
-        self.assertEqual(got, HOME / "Music" / "Slowverb")
+        self.assertEqual(got, HOME / "Music" / "Sloreba")
         self.assertFalse(is_synced(got, [ONEDRIVE]))
 
     def test_local_music_saves_in_music(self):
         music = Path(os.path.abspath("/data/Music"))
-        self.assertEqual(default_save_dir(music, roots=[ONEDRIVE]), music / "Slowverb")
+        self.assertEqual(default_save_dir(music, roots=[ONEDRIVE]), music / "Sloreba")
 
     def test_synced_only_inside_the_cloud_folder(self):
-        self.assertTrue(is_synced(ONEDRIVE / "Music" / "Slowverb", [ONEDRIVE]))
+        self.assertTrue(is_synced(ONEDRIVE / "Music" / "Sloreba", [ONEDRIVE]))
         self.assertFalse(is_synced(HOME / "OneDriveStuff" / "x", [ONEDRIVE]))   # name prefix only
         self.assertFalse(is_synced(HOME / "Music", []))
 
@@ -36,24 +36,24 @@ class SaveFolderTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tmp)
-            settings.set_save_dir(Path(tmp) / "Slowverb")
-            self.assertEqual(settings.save_dir(), Path(tmp) / "Slowverb")
-            settings.set_save_dir(Path(tmp) / "gone-drive" / "nested" / "Slowverb")   # parent missing
+            settings.set_save_dir(Path(tmp) / "Sloreba")
+            self.assertEqual(settings.save_dir(), Path(tmp) / "Sloreba")
+            settings.set_save_dir(Path(tmp) / "gone-drive" / "nested" / "Sloreba")   # parent missing
             self.assertEqual(settings.save_dir(), default_save_dir())
 
 
 class SongListTest(unittest.TestCase):
     def test_adds_the_folder_around_the_save_folder(self):
         media = Path(os.path.abspath("/media/Music"))
-        self.assertIn(media, search_dirs(media / "Slowverb"))
+        self.assertIn(media, search_dirs(media / "Sloreba"))
 
     def test_never_a_whole_drive_or_home(self):
         root = Path(os.path.abspath("/"))
-        self.assertNotIn(root, search_dirs(root / "Slowverb"))
-        self.assertNotIn(HOME, search_dirs(HOME / "Slowverb"))
+        self.assertNotIn(root, search_dirs(root / "Sloreba"))
+        self.assertNotIn(HOME, search_dirs(HOME / "Sloreba"))
 
     def test_no_folder_twice(self):
-        dirs = search_dirs(search_dirs()[0] / "Slowverb")       # save folder inside Music
+        dirs = search_dirs(search_dirs()[0] / "Sloreba")       # save folder inside Music
         self.assertEqual(len(dirs), len(set(dirs)))
 
 

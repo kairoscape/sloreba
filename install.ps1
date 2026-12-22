@@ -1,9 +1,9 @@
-# Install Slowverb for this Windows user: builds Slowverb.exe, copies it to
-# %LOCALAPPDATA%\Programs\Slowverb, adds it to the Start menu, and adds it to "Open with"
+# Install Sloreba for this Windows user: builds Sloreba.exe, copies it to
+# %LOCALAPPDATA%\Programs\Sloreba, adds it to the Start menu, and adds it to "Open with"
 # for audio files. No admin rights needed.
 #
 #   .\install.ps1              build and install (or update)
-#   .\install.ps1 -BuildOnly   only build, into build\dist\Slowverb
+#   .\install.ps1 -BuildOnly   only build, into build\dist\Sloreba
 #   .\install.ps1 -Remove      uninstall (songs you saved are kept)
 #
 # If Windows refuses to run scripts:  powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -20,11 +20,11 @@ function Invoke-Tool([string]$Why) {
     if ($LASTEXITCODE -ne 0) { throw "$Why failed (exit code $LASTEXITCODE)." }
 }
 
-$App      = Join-Path $env:LOCALAPPDATA 'Programs\Slowverb'
-$Exe      = Join-Path $App 'Slowverb.exe'
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Slowverb.lnk'
+$App      = Join-Path $env:LOCALAPPDATA 'Programs\Sloreba'
+$Exe      = Join-Path $App 'Sloreba.exe'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Sloreba.lnk'
 $Classes  = 'HKCU:\Software\Classes'
-$ProgId   = 'Kairoscape.Slowverb.Audio'
+$ProgId   = 'Kairoscape.Sloreba.Audio'
 $Exts     = '.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.wma', '.aiff', '.aif'
 
 function Remove-OpenWith {
@@ -32,17 +32,17 @@ function Remove-OpenWith {
         $key = "$Classes\$ext\OpenWithProgids"
         if (Test-Path $key) { Remove-ItemProperty $key -Name $ProgId -ErrorAction SilentlyContinue }
     }
-    foreach ($key in "$Classes\$ProgId", "$Classes\Applications\Slowverb.exe", "$Classes\Directory\shell\Slowverb") {
+    foreach ($key in "$Classes\$ProgId", "$Classes\Applications\Sloreba.exe", "$Classes\Directory\shell\Sloreba") {
         if (Test-Path $key) { Remove-Item $key -Recurse -Force }
     }
 }
 
 if ($Remove) {
-    Get-Process Slowverb -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process Sloreba -ErrorAction SilentlyContinue | Stop-Process -Force
     Remove-OpenWith
     if (Test-Path $Shortcut) { Remove-Item $Shortcut -Force }
     if (Test-Path $App) { Remove-Item $App -Recurse -Force }
-    Write-Host 'Slowverb removed. (Songs you saved in Music\Slowverb are kept.)'
+    Write-Host 'Sloreba removed. (Songs you saved in Music\Sloreba are kept.)'
     return
 }
 
@@ -63,19 +63,19 @@ if ($LASTEXITCODE -ne 0) {
     Invoke-Tool 'Installing PyInstaller' $py -m pip install -q pyinstaller
 }
 
-# --- 2. Build Slowverb.exe -----------------------------------------------------------------
-if (-not (Test-Path 'assets\slowverb.ico')) { Invoke-Tool 'Making the icon' $py tools\make_icon.py }
-Write-Host 'Building Slowverb.exe (takes a minute or two)...'
+# --- 2. Build Sloreba.exe -----------------------------------------------------------------
+if (-not (Test-Path 'assets\sloreba.ico')) { Invoke-Tool 'Making the icon' $py tools\make_icon.py }
+Write-Host 'Building Sloreba.exe (takes a minute or two)...'
 # Full paths: PyInstaller reads relative ones from the spec folder (build\).
-Invoke-Tool 'Building Slowverb.exe' $py -m PyInstaller "$PSScriptRoot\slowverb.pyw" --name Slowverb --windowed --noconfirm --log-level WARN `
-    --icon "$PSScriptRoot\assets\slowverb.ico" --add-data "$PSScriptRoot\assets;assets" `
+Invoke-Tool 'Building Sloreba.exe' $py -m PyInstaller "$PSScriptRoot\sloreba.pyw" --name Sloreba --windowed --noconfirm --log-level WARN `
+    --icon "$PSScriptRoot\assets\sloreba.ico" --add-data "$PSScriptRoot\assets;assets" `
     --distpath build\dist --workpath build\work --specpath build
-$Built = Resolve-Path 'build\dist\Slowverb'
-Write-Host "Built $Built\Slowverb.exe"
+$Built = Resolve-Path 'build\dist\Sloreba'
+Write-Host "Built $Built\Sloreba.exe"
 if ($BuildOnly) { return }
 
 # --- 3. Install it -------------------------------------------------------------------------
-Get-Process Slowverb -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process Sloreba -ErrorAction SilentlyContinue | Stop-Process -Force
 New-Item -ItemType Directory -Force $App | Out-Null
 robocopy $Built $App /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Copying the app to $App failed." }
@@ -92,28 +92,28 @@ $lnk.Save()
 Remove-OpenWith
 $cmd = "`"$Exe`" `"%1`""
 New-Item "$Classes\$ProgId\shell\open\command" -Force | Out-Null
-Set-ItemProperty "$Classes\$ProgId" -Name '(default)' -Value 'Song (Slowverb)'
-Set-ItemProperty "$Classes\$ProgId" -Name 'FriendlyAppName' -Value 'Slowverb'
+Set-ItemProperty "$Classes\$ProgId" -Name '(default)' -Value 'Song (Sloreba)'
+Set-ItemProperty "$Classes\$ProgId" -Name 'FriendlyAppName' -Value 'Sloreba'
 New-Item "$Classes\$ProgId\DefaultIcon" -Force | Out-Null
 Set-ItemProperty "$Classes\$ProgId\DefaultIcon" -Name '(default)' -Value "`"$Exe`",0"
 Set-ItemProperty "$Classes\$ProgId\shell\open\command" -Name '(default)' -Value $cmd
-New-Item "$Classes\Applications\Slowverb.exe\shell\open\command" -Force | Out-Null
-Set-ItemProperty "$Classes\Applications\Slowverb.exe" -Name 'FriendlyAppName' -Value 'Slowverb'
-Set-ItemProperty "$Classes\Applications\Slowverb.exe\shell\open\command" -Name '(default)' -Value $cmd
-New-Item "$Classes\Applications\Slowverb.exe\SupportedTypes" -Force | Out-Null
+New-Item "$Classes\Applications\Sloreba.exe\shell\open\command" -Force | Out-Null
+Set-ItemProperty "$Classes\Applications\Sloreba.exe" -Name 'FriendlyAppName' -Value 'Sloreba'
+Set-ItemProperty "$Classes\Applications\Sloreba.exe\shell\open\command" -Name '(default)' -Value $cmd
+New-Item "$Classes\Applications\Sloreba.exe\SupportedTypes" -Force | Out-Null
 foreach ($ext in $Exts) {
     New-Item "$Classes\$ext\OpenWithProgids" -Force | Out-Null
     New-ItemProperty "$Classes\$ext\OpenWithProgids" -Name $ProgId -Value '' -PropertyType String -Force | Out-Null
-    New-ItemProperty "$Classes\Applications\Slowverb.exe\SupportedTypes" -Name $ext -Value '' -PropertyType String -Force | Out-Null
+    New-ItemProperty "$Classes\Applications\Sloreba.exe\SupportedTypes" -Name $ext -Value '' -PropertyType String -Force | Out-Null
 }
-# Right-click a folder > "Play in Slowverb".
-New-Item "$Classes\Directory\shell\Slowverb\command" -Force | Out-Null
-Set-ItemProperty "$Classes\Directory\shell\Slowverb" -Name '(default)' -Value 'Play in Slowverb'
-Set-ItemProperty "$Classes\Directory\shell\Slowverb" -Name 'Icon' -Value "`"$Exe`",0"
-Set-ItemProperty "$Classes\Directory\shell\Slowverb\command" -Name '(default)' -Value $cmd
+# Right-click a folder > "Play in Sloreba".
+New-Item "$Classes\Directory\shell\Sloreba\command" -Force | Out-Null
+Set-ItemProperty "$Classes\Directory\shell\Sloreba" -Name '(default)' -Value 'Play in Sloreba'
+Set-ItemProperty "$Classes\Directory\shell\Sloreba" -Name 'Icon' -Value "`"$Exe`",0"
+Set-ItemProperty "$Classes\Directory\shell\Sloreba\command" -Name '(default)' -Value $cmd
 # Tell Explorer the file associations changed.
 Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, int f, System.IntPtr a, System.IntPtr b);'
 [Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
-Write-Host "Done. Open Slowverb from the Start menu, right-click a song > Open with > Slowverb,"
-Write-Host "or right-click a folder > Play in Slowverb (Windows 11: Show more options first)."
+Write-Host "Done. Open Sloreba from the Start menu, right-click a song > Open with > Sloreba,"
+Write-Host "or right-click a folder > Play in Sloreba (Windows 11: Show more options first)."

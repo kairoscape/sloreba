@@ -13,6 +13,7 @@ from __future__ import annotations
 import collections
 import sys
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
@@ -21,6 +22,7 @@ from .dsp import FxChain, Params
 from .stream import Reader, song_times, topology
 
 BLOCK = 1024
+SILENT_FOR = 1.5    # seconds without a call from the sound card before it counts as gone
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
 
 
@@ -39,6 +41,15 @@ def _open_output(sr: int, callback) -> sd.OutputStream:
     return sd.OutputStream(**opts)
 
 
+def _refresh_devices() -> None:
+    """Make PortAudio look again at which sound devices exist. Only with no stream open."""
+    try:
+        sd._terminate()
+        sd._initialize()
+    except sd.PortAudioError:
+        pass
+
+
 class Player:
     def __init__(self) -> None:
         self._cond = threading.Condition()
@@ -48,6 +59,9 @@ class Player:
         self._reader: Reader | None = None
         self._fx: FxChain | None = None
         self._stream: sd.OutputStream | None = None
+        self._stream_sr = 0
+        self._beat = 0.0                           # when the sound card last asked for audio
+        self._volume = 1.0
 
         self._params = Params()
         self._pending_seek: float | None = None   # source frame
@@ -58,11 +72,12 @@ class Player:
         self.underruns = 0
 
         self._running = True
-        self._thread = threading.Thread(target=self._produce, name="slowverb-render", daemon=True)
+        self._thread = threading.Thread(target=self._produce, name="sloreba-render", daemon=True)
         self._thread.start()
 
     # --- UI-facing API ---------------------------------------------------------------------
     def load(self, audio: np.ndarray, sr: int) -> None:
+        """Ready to play from the top. Works without a sound device too: play() then says so."""
         with self._cond:
             self._playing = False
             self._gain = 0.0
@@ -74,29 +89,39 @@ class Player:
             self._pending_seek = None
             self._position = 0.0
             self.ended = False
-        self._ensure_stream(sr)
 
     def set_params(self, p: Params) -> None:
         with self._cond:
             self._params = p
             self._cond.notify()
 
-    def play(self) -> None:
+    def set_volume(self, volume: float) -> None:
+        """0..1 as on a volume slider. Squared, so the slider feels even to the ear."""
+        self._volume = float(np.clip(volume, 0, 1)) ** 2
+
+    def play(self) -> bool:
+        """False if there is no sound device to play on."""
+        if self._audio is None:
+            return True
+        if not self._ensure_stream(self._sr):
+            return False
         with self._cond:
-            if self._audio is None:
-                return
             if self.ended or (self._reader is not None and self._reader.done and not self._queue):
                 self._pending_seek = 0.0
             self.ended = False
             self._playing = True
             self._cond.notify()
+        return True
 
     def pause(self) -> None:
         with self._cond:
             self._playing = False
 
-    def toggle(self) -> None:
-        self.pause() if self._playing else self.play()
+    def toggle(self) -> bool:
+        if self._playing:
+            self.pause()
+            return True
+        return self.play()
 
     def seek(self, fraction: float) -> None:
         with self._cond:
@@ -136,9 +161,7 @@ class Player:
             self._running = False
             self._cond.notify()
         self._thread.join(timeout=1)
-        if self._stream is not None:
-            self._stream.close()
-            self._stream = None
+        self._close_stream()
 
     # --- producer thread -------------------------------------------------------------------
     def _wanted(self) -> bool:
@@ -185,17 +208,57 @@ class Player:
                     self._queue.append((out, pos, reader.done))
 
     # --- sound card ------------------------------------------------------------------------
-    def _ensure_stream(self, sr: int) -> None:
-        if self._stream is not None and int(self._stream.samplerate) == sr:
-            return
-        if self._stream is not None:
-            self._stream.close()
-        self._stream = _open_output(sr, self._callback)
-        self._stream.start()
+    def check_output(self) -> bool:
+        """Call regularly while playing. If the sound card went away (headphones unplugged, a
+        Bluetooth speaker switched off), carry on with the one the system uses now. False, and
+        paused, when there is none left."""
+        if not self._playing or self._alive():
+            return True
+        if self._ensure_stream(self._sr):
+            return True
+        with self._cond:
+            self._playing = False
+            self._gain = 0.0
+        return False
+
+    def _alive(self) -> bool:
+        try:
+            return (self._stream is not None and self._stream.active
+                    and time.monotonic() - self._beat < SILENT_FOR)
+        except sd.PortAudioError:
+            return False
+
+    def _close_stream(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except sd.PortAudioError:
+                pass                                # the device is already gone
+
+    def _ensure_stream(self, sr: int) -> bool:
+        if self._stream is not None and self._stream_sr == sr and self._alive():
+            return True
+        gone = self._stream is not None and not self._alive()
+        self._close_stream()
+        for attempt in range(2):
+            if gone or attempt:
+                _refresh_devices()                  # PortAudio only lists devices when it starts
+            try:
+                stream = _open_output(sr, self._callback)
+                self._beat = time.monotonic()
+                stream.start()
+            except (sd.PortAudioError, ValueError, OSError):
+                continue
+            self._stream, self._stream_sr = stream, sr
+            return True
+        return False
 
     def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ARG002
-        target = 1.0 if self._playing else 0.0
-        if self._gain == 0.0 and target == 0.0:
+        self._beat = time.monotonic()
+        playing = self._playing
+        target = self._volume if playing else 0.0
+        if self._gain == 0.0 and not playing:
             outdata.fill(0.0)
             return
         try:
@@ -210,8 +273,10 @@ class Player:
             ramp = np.linspace(self._gain, target, frames, dtype=np.float32)
             outdata[:] = (block * ramp).T
             self._gain = target
-        else:
+        elif target == 1.0:
             outdata[:] = block.T
+        else:
+            outdata[:] = block.T * target
         self._position = pos
         if done:
             self._playing = False
