@@ -1,0 +1,26 @@
+name: Something doesn't work
+description: Tell us what went wrong
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Sloreba version
+      description: Click "About" in the app.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: System
+      placeholder: Windows 11, Ubuntu 24.04, ...
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Log
+      description: >
+        About > Log folder. Song names and folder names can appear in it, so remove what you don't
+        want to share. Please don't attach songs.

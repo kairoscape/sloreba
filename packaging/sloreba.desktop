@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Sloreba
+GenericName=Slowed + Reverb Player
+Comment=Slowed, reverb and bass for the songs you already have
+Exec=sloreba %f
+Icon=sloreba
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=slowed;reverb;bass;boost;nightcore;8d;remix;music;player;
+MimeType=inode/directory;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;
+StartupNotify=true
+StartupWMClass=sloreba

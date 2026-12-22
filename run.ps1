@@ -1,5 +1,5 @@
 # Run Sloreba straight from this folder (for development) on Windows.
-# To build Sloreba.exe and add it to the Start menu, use .\install.ps1 instead.
+# To just use the app, get the installer from the Releases page instead.
 #
 #   .\run.ps1 [song]
 # Not 'Stop': Windows PowerShell 5.1 would treat pip's stderr notes as errors. Exit codes are checked.
@@ -20,4 +20,8 @@ if ($stale) {
     Copy-Item requirements.txt $marker
 }
 
+if (-not (Test-Path 'lib\rubberband.dll')) {
+    & $py tools\build_rubberband.py
+    if ($LASTEXITCODE -ne 0) { throw 'Building Rubber Band failed (see above).' }
+}
 & $py -m src.main @args

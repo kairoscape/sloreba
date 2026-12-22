@@ -50,8 +50,13 @@ def main() -> int:
     window.quitting.connect(app.quit)
     window.show()
     code = app.exec()
-    # Skip interpreter teardown: the audio thread and native libs are already shut down, and
-    # a normal exit only prints noise from the Rubber Band bindings.
+    _end(code)
+    return code
+
+
+def _end(code: int) -> None:
+    """End the process now. Skips interpreter teardown: the audio thread and native libraries
+    are already shut down by then, and a normal exit can still trip over them."""
     for stream in (sys.stdout, sys.stderr):
         if stream is not None:                       # None in Sloreba.exe if the log failed
             stream.flush()
@@ -88,7 +93,8 @@ def _check() -> int:
     window.player.close()
     ok = out is not None and out.shape[1] > 44100 and ICON.exists()
     print(f"{NAME} {VERSION}: {'ok' if ok else 'BROKEN'}, every format: {can_decode_everything()}", flush=True)
-    os._exit(0 if ok else 1)
+    _end(0 if ok else 1)
+    return 1
 
 
 def _log_without_console() -> None:

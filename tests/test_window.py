@@ -131,8 +131,11 @@ class WindowTest(unittest.TestCase):
     def test_repeat_one_and_all(self):
         w = self.open(self.album(n=2, seconds=0.5)[1])
         settings.put("play/repeat", "one")
-        pump(seconds=1.0)
-        self.assertEqual((w._title, w.player.is_playing), ("2 A2", True))
+        starts = []
+        play = w._start_playing
+        w._start_playing = lambda: (starts.append(w._title), play())
+        self.assertTrue(pump(lambda: len(starts) >= 3), "didn't repeat the song")
+        self.assertEqual(set(starts), {"2 A2"})
         settings.put("play/repeat", "all")
         self.assertTrue(pump(lambda: w._title == "1 A1"))
 

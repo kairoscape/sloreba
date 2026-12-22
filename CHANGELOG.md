@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.9.0 (2026-12-22)
+
+The first version for everyone, and the first with ready-made downloads.
+
+- New name: **Sloreba**, from SLOw, REverb and BAss. It was called Slowverb before.
+- Keeps playing from the system tray when you close the window.
+- Floating player: a small window that stays on top.
+- Media keys on your keyboard work while you use another app (Windows).
+- Shuffle, repeat the album or one song, and volume.
+- If your headphones disconnect, the music moves to the next speaker.
+- Plays .m4a, .aac and .opus without installing anything else.
+- Saved songs keep their title and artist.
+- Windows installer and portable zip, Linux AppImage and tar.gz.
+
+## Before that
+
+These versions were made for our own use and had no downloads. The code of each one is at its tag.
+
+- **0.5.0** (2026-12-19): play a whole folder, with the sound carried from song to song. Album sidebar and light mode.
+- **0.4.0** (2026-12-12): Windows version.
+- **0.3.0** (2026-10-09): rebuilt sound engine and window. Effects on part of a song.
+- **0.2.0** (2026-09-22): Underwater, Telephone and 8D effects.
+- **0.1.0** (2026-09-21): first prototype. Slow down, reverb and bass boost with live preview.

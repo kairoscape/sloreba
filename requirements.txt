@@ -1,11 +1,10 @@
-# GUI
+# What the app needs. Exact versions for releases are in requirements.lock.
+
+# Window
 PySide6-Essentials>=6.6
 
 # Effects (Freeverb reverb, MP3 read/write)
 pedalboard>=0.9.12
-
-# Live time-stretch (Rubber Band R3, real-time mode)
-pylibrb>=0.1.2
 
 # Filters, numerics
 numpy>=1.24
@@ -14,5 +13,8 @@ scipy>=1.11
 # Sound card output
 sounddevice>=0.4.6
 
-# Song titles/artists for the song list
+# Song titles and artists
 mutagen>=1.47
+
+# Decoders for .m4a, .aac, .opus, .webm
+av>=14

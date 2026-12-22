@@ -1,127 +1,67 @@
-# Sloreba
+<p align="center"><img src="assets/sloreba.svg" width="96" alt=""></p>
+<h1 align="center">Sloreba</h1>
+<p align="center">Slowed, reverb and bass for the songs you already have.<br>
+A music player for Windows and Linux that changes the sound while you listen.</p>
 
-Make **slowed + reverb**, **bass boosted**, **nightcore** and **8D** versions of your songs on
-Linux and Windows. Pick a song, find the sound by ear while it plays, and save it.
+<p align="center"><a href="https://github.com/kairoscape/sloreba/releases/latest"><b>Download</b></a></p>
 
-## Install on Windows (adds it to the Start menu)
+![Sloreba playing an album with the Slowed + Reverb sound](docs/dark.png)
 
-```powershell
-.\install.ps1
-```
+Open a song or a whole folder, pick a sound, and keep listening: every next song gets the same sound.
+When you like one, save it as an MP3.
 
-This builds `Sloreba.exe` (PyInstaller, about 2 minutes), copies it to
-`%LOCALAPPDATA%\Programs\Sloreba`, adds **Sloreba** to the Start menu, and adds it to
-"Open with" for audio files (it never becomes the default player). No admin rights needed.
-Run it again after changing the code to update, `.\install.ps1 -Remove` to uninstall (saved
-songs are kept), or `.\install.ps1 -BuildOnly` to only build into `build\dist\Sloreba`.
+- **Sounds:** Slowed + Reverb, Deep Slowed, Nightcore, 8D Slowed, Underwater, or your own mix of speed,
+  reverb, bass and pitch. Everything changes live.
+- **Effects on part of a song:** drop Underwater, Telephone or 8D on just the chorus.
+- **Stays out of the way:** closes to the system tray, has a small floating player, and answers to the media
+  keys on your keyboard (Windows).
+- **Private:** works offline, has no account, no ads and no tracking.
 
-For development, `.\run.ps1 [song]` runs straight from this folder. The first run of either
-script sets up `.venv` (about 100 MB to download, mostly Qt).
+<p align="center"><img src="docs/mini.png" width="380" alt="The floating player"></p>
 
-Playback uses WASAPI for low delay. `assets\sloreba.ico` is made from the SVG
-with `python tools\make_icon.py`.
+## Download
 
-## Install on Linux (adds it to your app menu)
+| | |
+|---|---|
+| **Windows 10 or 11** | `Sloreba-Setup-….exe` installs it for you, no admin rights needed. Or use the portable zip. |
+| **Linux** (64-bit Intel or AMD, Ubuntu 22.04 or newer and similar) | `Sloreba-….AppImage`: make it executable and open it. Or unpack the `.tar.gz` and run `./install.sh` to add it to your app menu. |
 
-```bash
-./install.sh
-```
+Everything is on the [Releases page](https://github.com/kairoscape/sloreba/releases/latest).
 
-This copies the app to `~/.local/share/sloreba`, gives it its own Python environment, and
-adds **Sloreba** with its icon to the app menu. It also appears under "Open With" for audio
-files. Run `./install.sh` again after changing the code to update it, or
-`./install.sh --remove` to uninstall it (saved songs are kept).
+**Windows may say "Windows protected your PC".** That's because Sloreba is new and not yet signed with a paid
+certificate. Choose *More info*, then *Run anyway*. To be sure you have the real file, compare it with
+`SHA256SUMS.txt` on the same page.
 
-For development, `./run.sh [song]` runs straight from this folder.
+## Good to know
 
-## What it does
+- Plays MP3, FLAC, WAV, OGG, M4A, AAC, OPUS, WMA and AIFF. It can't open protected files from streaming apps.
+- Saves 320 kbps MP3 to `Music/Sloreba` on your own computer. You can choose another folder.
+- On Linux, some desktops (GNOME) show no tray icon without an extension; closing the window then quits. On
+  Wayland, the floating player may not stay on top.
 
-- **Presets:** Slowed + Reverb, Deep Slowed, Nightcore, 8D Slowed, Underwater.
-- **Speed** (0.5×–2×), **Reverb**, **Bass** all change **live** while the song plays.
-- **More:** pitch (±12 semitones), *Keep original pitch* on/off (off gives a vinyl-style
-  slowdown with pure resampling and no stretching artifacts), and Underwater / Telephone /
-  8D Audio.
-- **Play a whole folder (an album):** "or play a whole folder" on the start screen,
-  **Open folder…** in the song list, Ctrl+Shift+O, drop a folder on the window, or right-click a
-  folder in Explorer > **Play in Sloreba** (Windows 11: *Show more options* first).
-  - Songs play one after another in track order (2 before 10, CD1 before CD2), the next one
-    decoded ahead so it starts without a gap. Unreadable files are skipped.
-  - ⏮ / ⏭ beside the play button (or P / N). ⏮ a few seconds into a song restarts it.
-  - A sidebar lists the album you're in, with the playing song marked; click any song to play it.
-    Opening a single song puts the songs from its folder in the sidebar too.
-- **The sound carries on.** Whatever speed, reverb, bass, pitch and effects you set stays on for
-  the next song and the one after, and is remembered when you close and reopen Sloreba. Change it
-  any time; the new sound is what plays from then on. Moments are the exception: they belong to
-  the song they were placed on.
-- **Moments: effects on part of the song.** While the song plays, press **+ Add effect** to
-  drop Underwater, Telephone or 8D at that point. Each moment can be adjusted:
-  - Drag its bar to move it, or drag its ends to resize it.
-  - Type exact times like `1:02.5` (↑/↓ nudges by 0.1 s, Shift by 1 s), or use **Now** to set
-    the start or end to where the song is playing.
-  - Set the fade length, and use **Preview** to hear it from just before it starts.
-  - Times are shown as heard. Moments are pinned to the music itself, so they stay on the same
-    part of the song when you change the speed.
-- **Saving:** 320 kbps MP3, brought up to full loudness (-1 dBFS peak) without distortion.
-  - Saves to `Music/Sloreba` on this computer by default. If Windows moved Music into
-    OneDrive, the default is the local `%USERPROFILE%\Music\Sloreba` instead, so nothing is
-    uploaded unless you choose a synced folder (the app then says "uploads to OneDrive").
-  - **Change** under the Save button picks any folder; it is remembered in
-    `%APPDATA%\Kairoscape\Sloreba.ini` (`~/.config/Kairoscape/Sloreba.ini` on Linux).
-- **Song list:** finds music in Music, Downloads and the folder around your save folder
-  (save to `D:\My Music\Music\Sloreba` and `D:\My Music\Music` is listed too). Songs that are
-  only in OneDrive are listed by name without being downloaded. You can also browse to any file,
-  drag a file onto the window, or open one from the file manager.
-- **Light and dark mode:** follows Windows' setting until you pick one with the link at the bottom
-  of the sidebar; the choice is remembered.
-- **Keys:** Space play/pause · ←/→ jump 5 s · Ctrl+O choose song · Ctrl+Shift+O play a folder · N/P next/previous song · Ctrl+S save ·
-  Delete removes the selected moment · Esc deselects it.
+| Key | |
+|---|---|
+| Space | Play or pause |
+| ← → | Back or forward 5 seconds |
+| N, P | Next or previous song |
+| Ctrl+O, Ctrl+Shift+O | Open a song, open a folder |
+| Ctrl+S | Save |
+| Ctrl+M | Floating player |
+| Ctrl+Q | Quit |
 
-### Adding a new effect
+## Your music
 
-Register the effect in `EFFECTS` (`src/dsp.py`) with a name and a timeline colour, then mix it
-into `FxChain.process` with `self._mix("<key>", ...)`. It then works both as a whole-song
-toggle and as a droppable moment.
+Sloreba comes with no songs and downloads none. It plays files you already have. A slowed version is still the
+artist's song: before you post or sell one, you need permission from whoever owns the rights, or a song whose
+licence allows it.
 
-## How the sound works
+## For developers
 
-```
-song ─► speed/pitch ─► headroom ─► bass shelf ─► underwater ─► telephone ─► reverb ─► 8D ─► limiter ─► speakers / MP3
-```
+How to run it from source, how the sound engine works and how releases are made: [CONTRIBUTING.md](CONTRIBUTING.md).
+What changed: [CHANGELOG.md](CHANGELOG.md).
 
-- **Speed/pitch** (`src/stream.py`):
-  - With the original pitch kept, it uses Rubber Band's R3 engine in real-time mode, so speed
-    changes are heard immediately.
-  - In tape mode, a windowed-sinc resampler reads the song faster or slower.
-- **Effects** (`src/dsp.py`): block-based, with state kept between blocks.
-  - Filters are RBJ biquads, and the reverb is Freeverb (JUCE, through pedalboard).
-  - The input is first turned down by about as much as the bass and reverb will add. The
-    lookahead limiter therefore only acts as a safety net and never chops the bass, which was
-    the source of the "distortion on Bluetooth" problem.
-  - On a loud master song, every preset measures about 95 dB SDR.
-- **Playback** (`src/player.py`):
-  - A render thread works about 90 ms ahead, and the sound-card callback only copies data.
-  - Play/pause fades in and out, and seeks and mode switches crossfade, so nothing clicks.
-- **Export** (`src/audio_io.py`) runs exactly the same chain offline. Live playback and the
-  saved file therefore sound the same.
+Free software under the [GNU GPL, version 3 or later](LICENSE). Built with
+[Qt](https://www.qt.io), [Rubber Band](https://breakfastquay.com/rubberband/),
+[pedalboard](https://github.com/spotify/pedalboard) and others; each download includes their licences.
 
-## Tests
-
-```bash
-.venv/bin/python -m unittest discover -s tests -t .        # Linux
-.venv\Scripts\python -m unittest discover -s tests -t .    # Windows
-```
-
-These cover the effect chain (headroom, limiter, filters), pitch and length after a slowdown,
-how clean the resampler is, moments (where they land, and that they fade without clicks), and
-export loudness.
-
-## Requirements
-
-Python 3.11+, and optionally `ffmpeg` for .m4a/.opus files (on Windows:
-`winget install ffmpeg`). On Linux also PortAudio (`sudo apt install libportaudio2`); the
-Windows packages include it.
-
-## License
-
-`pedalboard` and Rubber Band are GPL, so if you distribute this app, it must be
-GPL-compatible.
+Made by Kairoscape.

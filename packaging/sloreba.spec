@@ -1,0 +1,61 @@
+# PyInstaller recipe for Windows and Linux:  python -m PyInstaller packaging/sloreba.spec
+# Result: dist/Sloreba/. Run tools/build_rubberband.py and tools/collect_licenses.py first.
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(SPECPATH).parent
+WINDOWS = sys.platform == "win32"
+VERSION = re.search(r'__version__ = "([^"]+)"', (ROOT / "src/__init__.py").read_text(encoding="utf-8"))[1]
+lib = ROOT / "lib" / ("rubberband.dll" if WINDOWS else "librubberband.so")
+assert lib.exists(), "run tools/build_rubberband.py first"
+assert (ROOT / "build/licenses/THIRD_PARTY.md").exists(), "run tools/collect_licenses.py first"
+
+version_file = None
+if WINDOWS:
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo)
+    nums = tuple(int(n) for n in re.findall(r"\d+", VERSION)[:3]) + (0,)
+    version_file = VSVersionInfo(ffi=FixedFileInfo(filevers=nums, prodvers=nums), kids=[
+        StringFileInfo([StringTable("040904B0", [
+            StringStruct("CompanyName", "Kairoscape"), StringStruct("ProductName", "Sloreba"),
+            StringStruct("FileDescription", "Sloreba"), StringStruct("FileVersion", VERSION),
+            StringStruct("ProductVersion", VERSION), StringStruct("OriginalFilename", "Sloreba.exe"),
+            StringStruct("LegalCopyright", "Copyright (C) 2026 Kairoscape Innovations. GPL-3.0-or-later.")])]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])])])
+
+binaries = [(str(lib), "lib")]
+if not WINDOWS:                              # Windows gets PortAudio from the sounddevice package
+    import ctypes.util
+    import subprocess
+    name = ctypes.util.find_library("portaudio")
+    assert name, "sudo apt install libportaudio2"
+    listing = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True, check=True).stdout
+    binaries.append((next(x.split("=> ")[1] for x in listing.splitlines() if name in x and "x86-64" in x), "."))
+
+a = Analysis(
+    [str(ROOT / "sloreba.pyw")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=[(str(ROOT / "assets"), "assets"), (str(ROOT / "build/licenses"), "licenses"), (str(ROOT / "LICENSE"), ".")],
+    hiddenimports=["av", "PySide6.QtNetwork", "PySide6.QtSvg"],
+    runtime_hooks=[] if WINDOWS else [str(ROOT / "packaging/linux_portaudio.py")],
+    excludes=["tkinter", "unittest", "pydoc", "test"],
+)
+
+
+def wanted(name: str) -> bool:
+    n = name.replace("\\", "/").lower()
+    if "portaudio-binaries" in n:           # only the one this build uses (never the ASIO ones)
+        return n.endswith("libportaudio64bit.dll")
+    if "libasound.so" in n:                  # must match the sound setup of the computer it runs on
+        return False
+    return not ("opengl32sw" in n or "/translations/" in n or "qtvirtualkeyboard" in n)
+
+
+a.binaries = [b for b in a.binaries if wanted(b[0])]
+a.datas = [d for d in a.datas if wanted(d[0])]
+
+exe = EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name="Sloreba" if WINDOWS else "sloreba",
+          console=False, icon=str(ROOT / "assets/sloreba.ico") if WINDOWS else None, version=version_file)
+coll = COLLECT(exe, a.binaries, a.datas, name="Sloreba")
