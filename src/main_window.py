@@ -70,7 +70,8 @@ class Worker(QtCore.QThread):
 
     def run(self) -> None:
         try:
-            result = self._fn(self.progress.emit, lambda: self.cancel_requested)
+            fn, self._fn = self._fn, None                # it holds a whole song: let go when done
+            result = fn(self.progress.emit, lambda: self.cancel_requested)
         except SongError as exc:
             print(exc, file=sys.stderr)
             self.failed.emit(str(exc))
@@ -94,7 +95,12 @@ def run_worker(fn, done, failed=None, progress=None) -> Worker:
     if progress is not None:
         w.progress.connect(progress)
     _running.add(w)
-    w.finished.connect(lambda: _running.discard(w))
+
+    def over() -> None:
+        _running.discard(w)
+        w.deleteLater()                  # also undoes its connections, which would keep it alive
+
+    w.finished.connect(over)
     w.start()
     return w
 
@@ -329,13 +335,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.params = last_sound()
         self._remember = QtCore.QTimer(self, singleShot=True, interval=400)
         self._remember.timeout.connect(lambda: set_last_sound(self.params))
+        self._remember_volume = QtCore.QTimer(self, singleShot=True, interval=400)
+        self._remember_volume.timeout.connect(self._store_volume)
         # Playing a folder: the songs in order, which one is playing, and the next one decoded
         # ahead of time so it starts without a gap.
         self._queue: list[str] = []
         self._queue_folder = ""
         self._index = -1
         self._order: list[int] = []                  # shuffled play order; empty when shuffle is off
-        self._target: tuple[str, bool] | None = None  # the song wanted now, while it is being decoded
+        self._target: tuple[str, int] | None = None  # the song wanted now (see _play_at), while decoding
         self._decoding: str | None = None            # the song being decoded, wanted or prepared
         self._prefetched: tuple | None = None
         self._skipped = 0                            # unreadable songs in a row
@@ -348,6 +356,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._exporter: Worker | None = None
         self._quit_after_save = False
         self._closing = False
+        self._session_ending = False
 
         self._build()
         self._sync_controls()
@@ -737,6 +746,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.sidebar
 
     def _pick_track(self, row: int) -> None:
+        if not 0 <= row < len(self._queue):
+            return
         if row != self._index or self._queue[row] != self._path:
             self._index = row
             self._reshuffle()                         # from here on, every other song once
@@ -883,7 +894,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             set_last_folder(path)
             self._set_queue(songs, path)
-            self._play_at(self._order[0] if self._order else 0, auto=True)
+            self._play_at(self._order[0] if self._order else 0, skip=1)
             return
         # A single song: its album (the songs in its folder) goes in the sidebar.
         folder = os.path.dirname(path)
@@ -908,21 +919,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self._prefetched = None
         self._skipped = 0
         self._reshuffle()
+        self._sync_queue()                           # the list shows what a click will play
 
     # One song is decoded at a time. _target is the song wanted now: clicking another one while
     # the first still loads just changes the target, and whatever finishes first is checked
     # against it. A finished song nobody waits for is kept if it is the next one.
-    def _play_at(self, index: int, auto: bool = False) -> None:
+    def _play_at(self, index: int, skip: int = 0) -> None:
+        """Open and play a song. If it can't be read: 0 says so, 1 goes on to the one after it,
+        -1 to the one before."""
         if not 0 <= index < len(self._queue):
             return
         self._index = index
         path = self._queue[index]
         self.player.pause()
+        self.player.ended = False
         if self._prefetched is not None and self._prefetched[0] == path:
             result, self._prefetched, self._target = self._prefetched, None, None
             self._on_loaded(result)
             return
-        self._target = (path, auto)
+        self._target = (path, skip)
         self.loading_label.setText(f"Opening {os.path.basename(path)}…")
         self._set_song_state("loading")
         self._mark_track()
@@ -948,7 +963,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if result is not None and following is not None and self._queue[following] == path:
                 self._prefetched = result
             return
-        wanted, auto = self._target
+        wanted, skip = self._target
         if wanted != path or (result is None and not error):
             self._decode(wanted)
             return
@@ -956,7 +971,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if result is not None:
             self._on_loaded(result)
         else:
-            self._on_load_failed(path, error, auto)
+            self._on_load_failed(path, error, skip)
 
     def _prefetch_next(self) -> None:
         following = self._following()
@@ -975,7 +990,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _neighbour(self, step: int) -> int | None:
         n = len(self._queue)
-        if n == 0 or self._index < 0:
+        if not 0 <= self._index < n:
             return None
         order = self._order or range(n)
         at = order.index(self._index) + step
@@ -1017,12 +1032,22 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_volume(self, v: float) -> None:
         self.player.set_volume(v)
-        settings.put("play/volume", v)
+        self._remember_volume.start()
+
+    def _store_volume(self) -> None:
+        settings.put("play/volume", self.volume_btn.slider.value() / 100)
 
     def _next(self) -> None:
         following = self._following()
         if following is not None:
-            self._play_at(following)
+            self._step_to(following, 1)
+
+    def _step_to(self, index: int, skip: int) -> None:
+        if index == self._index and self._target is None and self._audio is not None:
+            self.player.seek(0)                      # the only song: again, keeping its moments
+            self._start_playing()
+        else:
+            self._play_at(index, skip)
 
     def _previous(self) -> None:
         # Like any music player: a few seconds in, "previous" goes back to the start of the song.
@@ -1031,7 +1056,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._audio is not None and (late or before is None):
             self.player.seek(0)
         elif before is not None:
-            self._play_at(before)
+            self._step_to(before, -1)
 
     def _sync_queue(self) -> None:
         many = len(self._queue) > 1
@@ -1096,14 +1121,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._device_notice(ok)
 
     def _device_notice(self, ok: bool) -> None:
-        self.notice.setText("" if ok else "No speakers or headphones found. Connect some and press play.")
-        self.notice.setVisible(not ok)
+        self._notify("" if ok else "No speakers or headphones found. Connect some and press play.")
 
-    def _on_load_failed(self, path: str, msg: str, auto: bool = False) -> None:
+    def _notify(self, text: str) -> None:
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+
+    def _on_load_failed(self, path: str, msg: str, skip: int = 0) -> None:
+        self.player.ended = False
         self._skipped += 1
-        following = self._following()
-        if auto and following is not None and self._skipped < len(self._queue):
-            self._play_at(following, auto=True)             # unreadable file in an album: skip it
+        other = self._neighbour(skip) if skip else None
+        if other is not None and self._skipped < len(self._queue):
+            self._play_at(other, skip)                      # unreadable file in an album: skip it
             return
         self._skipped = 0
         # Back to the song that was open, if it is part of this album.
@@ -1114,6 +1143,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._audio is None:
             self.empty_error.setText(text)
             self.empty_error.show()
+        elif skip:                                          # nobody clicked this song: no pop-up
+            self._notify(text)
         else:
             say(self, "Couldn't open that song", text)
 
@@ -1254,6 +1285,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if self._target is None:
             if self.player.ended:
+                self.player.ended = False                    # decide once what comes next
                 if self._after_song():
                     return
             elif not self.player.check_output():
@@ -1279,7 +1311,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return True
         if following is None:
             return False
-        self._play_at(following, auto=True)           # next one, same sound
+        self._play_at(following, skip=1)              # next one, same sound
         return True
 
     # --- floating player, tray, window -----------------------------------------------------
@@ -1335,9 +1367,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.showMinimized()
 
     def bring_forward(self) -> None:
+        self._quit_after_save = False                 # wanted again after all
+        self._session_ending = False
         self.mini.hide()
-        if self.isMinimized():
-            self.showNormal()
+        self.setWindowState(self.windowState() & ~QtCore.Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -1428,7 +1461,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_saved(self, path: Path | None) -> None:
         self._exporter = None
         if self._quit_after_save:
-            self._shut_down()
+            self.shut_down()
             return
         if path is None:           # cancelled
             self.save_stack.setCurrentIndex(0)
@@ -1483,15 +1516,20 @@ class MainWindow(QtWidgets.QMainWindow):
             event.accept()
             return
         event.ignore()
-        if QtWidgets.QApplication.instance().isSavingSession():      # the computer is shutting down
-            self._shut_down()
+        if self._session_ending:
+            self.shut_down()
         elif self.tray is not None and self._audio is not None and settings.get("window/close_to_tray"):
             self.hide()
             self.tray.explain_once()
         else:
             self.quit()
 
+    def session_ends(self, _manager=None) -> None:
+        """The computer is shutting down or the user logs off: no questions when closing next."""
+        self._session_ending = True
+
     def quit(self) -> None:
+        self._quit_after_save = False
         if self._saving() and not self._closing:
             self.bring_forward()
             box = QtWidgets.QMessageBox(self)
@@ -1511,9 +1549,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             if box.clickedButton() not in (finish, drop):
                 return
-        self._shut_down()
+        self.shut_down()
 
-    def _shut_down(self) -> None:
+    def shut_down(self) -> None:
         if self._closing:
             return
         self._closing = True
@@ -1523,6 +1561,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._exporter.wait(5000)
         if self._remember.isActive():
             set_last_sound(self.params)
+        if self._remember_volume.isActive():
+            self._store_volume()
         if not self.isMaximized():
             settings.put("window/size", f"{self.width()}x{self.height()}")
         self.mini.remember_place()

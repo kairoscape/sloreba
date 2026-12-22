@@ -16,7 +16,7 @@ from . import settings
 from .about import log_folder
 from .app import ICON, MAKER, NAME, SLUG, VERSION
 from .main_window import MainWindow
-from .single import Listener, hand_over
+from .single import NoAnswer, become_the_app
 
 
 def main() -> int:
@@ -39,15 +39,23 @@ def main() -> int:
         return _check()
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     path = os.path.abspath(args[0]) if args else ""
-    if hand_over(path):
+    try:
+        listener = become_the_app(path)
+    except NoAnswer:
+        QtWidgets.QMessageBox.warning(
+            None, NAME, f"{NAME} is already open but isn't answering. Close it in the Task Manager and try again."
+            if sys.platform == "win32" else f"{NAME} is already open but isn't answering. Close it and try again.")
+        return 1
+    if listener is None:
         return 0
     os.chdir(Path.home())                    # not Downloads: programs there must never be picked up
     settings.adopt_old_settings()
-    listener = Listener()
     window = MainWindow(open_path=path or None)
     listener.opened.connect(window.open_external)
     window.quitting.connect(listener.close)
     window.quitting.connect(app.quit)
+    app.commitDataRequest.connect(window.session_ends)
+    app.aboutToQuit.connect(window.shut_down)
     window.show()
     code = app.exec()
     _end(code)
@@ -62,9 +70,12 @@ def _end(code: int) -> None:
             stream.flush()
     # os._exit skips Python's atexit, which is where sounddevice shuts PortAudio down: do it
     # here so the sound card is released properly.
-    import sounddevice as sd
-
-    sd._terminate()
+    sd = sys.modules.get("sounddevice")
+    if sd is not None:
+        try:
+            sd._terminate()
+        except sd.PortAudioError:                    # already down
+            pass
     if sys.platform == "win32":
         # On Windows os._exit still runs every native library's unload code, and one of them
         # (with its thread still alive) crashes there now and then: exit code 0xC0000005.

@@ -40,7 +40,7 @@ a = Analysis(
     datas=[(str(ROOT / "assets"), "assets"), (str(ROOT / "build/licenses"), "licenses"), (str(ROOT / "LICENSE"), ".")],
     hiddenimports=["av", "PySide6.QtNetwork", "PySide6.QtSvg"],
     runtime_hooks=[] if WINDOWS else [str(ROOT / "packaging/linux_portaudio.py")],
-    excludes=["tkinter", "unittest", "pydoc", "test"],
+    excludes=["tkinter", "test"]            # not unittest or pydoc: numpy and scipy import them,
 )
 
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gc
 import threading
 import time
 import unittest
+import weakref
 from unittest import mock
 
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src import main_window, settings
 from src.audio_io import load_audio
@@ -58,7 +60,7 @@ class WindowTest(unittest.TestCase):
         w.volume_btn.set_volume(0)
         at = w.player.position_seconds
         self.assertTrue(pump(lambda: w.player.position_seconds > at + 0.3))
-        self.assertEqual(settings.get("play/volume"), 0.0)
+        self.assertTrue(pump(lambda: settings.get("play/volume") == 0.0))
 
     # --- choosing songs ----------------------------------------------------------------------
     def slow_loading(self, seconds=0.25):
@@ -227,6 +229,177 @@ class WindowTest(unittest.TestCase):
         w.quitting.connect(lambda: quits.append(True))
         w.quit()
         self.assertEqual(quits, [True])
+
+    # --- found in review before 0.9.0 --------------------------------------------------------
+    def broken(self, name, i):
+        path = self.box.dir / name / f"{i} {name}{i}.wav"
+        path.write_bytes(b"not audio")
+        return str(path)
+
+    def no_dialogs(self):
+        p = mock.patch.object(main_window, "say")
+        said = p.start()
+        self.addCleanup(p.stop)
+        return said
+
+    def test_broken_last_song_stops_quietly(self):
+        said = self.no_dialogs()
+        self.album(n=2, seconds=1)
+        self.broken("A", 2)
+        w = self.box.window(self.box.dir / "A")
+        self.assertTrue(pump(lambda: not w.notice.isHidden()))
+        with mock.patch.object(w, "_decode", side_effect=AssertionError("keeps trying again")) as decode:
+            pump(seconds=0.6)
+        decode.assert_not_called()
+        self.assertFalse(w.player.is_playing)
+        self.assertEqual(w._index, 0)
+        said.assert_not_called()
+
+    def test_broken_song_with_repeat_all_plays_the_others(self):
+        said = self.no_dialogs()
+        self.album(n=2, seconds=1)
+        self.broken("A", 2)
+        settings.put("play/repeat", "all")
+        w = self.open(str(self.box.dir / "A"))
+        starts = []
+        play = w._start_playing
+        w._start_playing = lambda: (starts.append(w._title), play())
+        self.assertTrue(pump(lambda: len(starts) >= 2, 10))
+        self.assertEqual(set(starts), {"1 A1"})
+        said.assert_not_called()
+
+    def test_next_and_previous_get_past_a_broken_song(self):
+        said = self.no_dialogs()
+        self.album(n=3, seconds=60)
+        self.broken("A", 2)
+        w = self.open(str(self.box.dir / "A" / "1 A1.wav"))
+        w._next()
+        self.assertTrue(pump(lambda: w._title == "3 A3" and w.player.is_playing))
+        w.player.seek(0)
+        w._previous()
+        self.assertTrue(pump(lambda: w._title == "1 A1" and w.player.is_playing))
+        said.assert_not_called()
+
+    def test_clicking_a_broken_song_says_so(self):
+        said = self.no_dialogs()
+        self.album(n=2, seconds=60)
+        self.broken("A", 2)
+        w = self.open(str(self.box.dir / "A" / "1 A1.wav"))
+        w._pick_track(1)
+        self.assertTrue(pump(lambda: said.called))
+        self.assertEqual(w._index, 0)
+
+    def test_list_shows_the_new_album_at_once(self):
+        self.album("A", 8, 60)
+        self.album("B", 2, 60)
+        w = self.open(str(self.box.dir / "A"))
+        self.slow_loading()
+        w._open(str(self.box.dir / "B"))
+        self.assertEqual(w.tracks.count(), 2)
+        w._pick_track(7)                                     # a click that was already on its way
+        self.assertTrue(pump(lambda: w._title == "1 B1" and w.player.is_playing))
+
+    def test_modes_after_the_end_start_nothing(self):
+        w = self.open(self.album(n=2, seconds=1)[1])
+        self.assertTrue(pump(lambda: not w.player.is_playing))
+        pump(seconds=0.3)
+        w._toggle_shuffle()
+        w._cycle_repeat()
+        pump(seconds=0.4)
+        self.assertEqual((w._title, w.player.is_playing), ("2 A2", False))
+        w._toggle_play()                                     # and play starts it over
+        self.assertTrue(w.player.is_playing)
+
+    def test_next_on_the_only_song_keeps_its_moments(self):
+        settings.put("play/repeat", "all")
+        w = self.open(self.album(n=1, seconds=60)[0])
+        w._add_moment("underwater")
+        self.assertEqual(len(w.params.moments), 1)
+        w._next()
+        w._previous()
+        pump(seconds=0.2)
+        self.assertEqual(len(w.params.moments), 1)
+
+    def test_reopening_cancels_finish_then_quit(self):
+        self.slow_render()
+        songs = self.album(seconds=60)
+        w = self.open(songs[0])
+        w._save()
+        w._quit_after_save = True
+        w.hide()
+        quits = []
+        w.quitting.connect(lambda: quits.append(True))
+        w.open_external(songs[1])
+        self.assertTrue(pump(lambda: not w._saving()))
+        pump(seconds=0.1)
+        self.assertEqual(quits, [])
+
+    def test_saved_songs_leave_memory(self):
+        w = self.open(self.album(n=4, seconds=20)[0])
+        w._save()
+        self.assertTrue(pump(lambda: not w._saving(), 20))
+        old = weakref.ref(w._audio)
+        w._pick_track(3)
+        self.assertTrue(pump(lambda: w._title == "4 A4"))
+        pump(seconds=0.2)
+        gc.collect()
+        self.assertIsNone(old())
+        self.assertEqual(len(main_window._running), 0)
+
+    def test_volume_drag_is_stored_once(self):
+        w = self.open(self.album(seconds=60)[0])
+        with mock.patch.object(settings, "put", wraps=settings.put) as put:
+            for v in range(100, 20, -2):
+                w.volume_btn.slider.setValue(v)
+            self.assertEqual(put.call_count, 0)
+            w.shut_down()
+        self.assertEqual(settings.get("play/volume"), 0.22)
+
+    def test_volume_wheel(self):
+        w = self.box.window()
+
+        def wheel(x, y):
+            QtWidgets.QApplication.sendEvent(w.volume_btn, QtGui.QWheelEvent(
+                QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPoint(), QtCore.QPoint(x, y),
+                QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.NoScrollPhase, False))
+        for _ in range(20):
+            wheel(0, -6)
+        wheel(120, 0)
+        self.assertEqual(w.volume_btn.slider.value(), 95)
+
+    def test_logging_off_never_asks(self):
+        self.slow_render()
+        w = self.open(self.album(seconds=60)[0])
+        w._save()
+        w.session_ends()
+        with mock.patch.object(QtWidgets.QMessageBox, "exec", side_effect=AssertionError("asked")):
+            w.close()
+        self.assertTrue(w._closing)
+
+    def test_maximized_window_comes_back_maximized(self):
+        w = self.box.window()
+        w.setWindowState(QtCore.Qt.WindowState.WindowMaximized | QtCore.Qt.WindowState.WindowMinimized)
+        w.bring_forward()
+        self.assertEqual(w.windowState() & ~QtCore.Qt.WindowState.WindowActive, QtCore.Qt.WindowState.WindowMaximized)
+
+    def test_sound_follows_newly_plugged_headphones(self):
+        w = self.open(self.album(seconds=120)[0])
+        opened = self.box.card.opened
+        self.box.card.name = "headphones"
+        self.assertTrue(pump(lambda: self.box.card.opened == opened + 1))
+        at = w.player.position_seconds
+        self.assertTrue(pump(lambda: w.player.position_seconds > at + 0.2))
+        self.assertEqual(self.box.card.opened, opened + 1)
+
+    def test_licences_link_opens_the_licences(self):
+        from src.about import AboutDialog
+
+        opened = []
+        with mock.patch.object(QtGui.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())):
+            dlg = AboutDialog()
+            next(b for b in dlg.findChildren(QtWidgets.QPushButton) if b.text() == "Licences").click()
+        self.assertTrue(opened[0].endswith("LICENSE"), opened)
 
 
 if __name__ == "__main__":

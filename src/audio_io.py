@@ -124,6 +124,8 @@ _DOWNMIX = {
     6: ([1, 0, _C, 0, _C, 0], [0, 1, _C, 0, 0, _C]),
     8: ([1, 0, _C, 0, _C, 0, _C, 0], [0, 1, _C, 0, 0, _C, 0, _C]),
 }
+# Ogg Vorbis has its own channel order. Where each WAV channel is in it:
+_VORBIS = {3: [0, 2, 1], 5: [0, 2, 1, 3, 4], 6: [0, 2, 1, 5, 3, 4], 8: [0, 2, 1, 7, 5, 6, 3, 4]}
 
 
 class SongError(Exception):
@@ -145,9 +147,13 @@ def _decode(path: str) -> tuple[np.ndarray, int]:
     guess = None
     try:
         with AudioFile(path) as f:
+            # Some variable-bitrate MP3s don't say how long they are, and would be cut short here.
+            exact = getattr(f, "exact_duration_known", True)            # only known while open
             audio, sr = f.read(f.frames), int(f.samplerate)
-        # Some variable-bitrate MP3s don't say how long they are, and would be cut short here.
-        if getattr(f, "exact_duration_known", True):
+        order = _VORBIS.get(audio.shape[0]) if Path(path).suffix.lower() in (".ogg", ".oga") else None
+        if order is not None:
+            audio = audio[order]
+        if exact:
             if audio.shape[-1]:
                 return audio, sr
         else:
@@ -215,10 +221,28 @@ def _av_decode(path: str) -> tuple[np.ndarray, int] | None:
         stream = c.streams.audio[0]
         sr = min(int(stream.rate or 44100), MAX_SR)
         to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=sr)
-        for frame in c.decode(stream):
+        for frame in _frames(c, stream, av.error.FFmpegError):
             parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
         parts += [f.to_ndarray() for f in to_stereo.resample(None)]
     return (np.concatenate(parts, axis=1), sr) if parts else None
+
+
+def _frames(container, stream, broken):
+    """Every piece that can be decoded: one damaged spot shouldn't cost the whole song."""
+    packets = container.demux(stream)
+    while True:
+        try:
+            packet = next(packets)
+        except StopIteration:
+            return
+        except broken:                              # cut off here
+            packet = None
+        try:
+            yield from (stream.decode(None) if packet is None else packet.decode())
+        except broken:
+            pass
+        if packet is None:
+            return
 
 
 def _find_ffmpeg() -> str | None:
@@ -430,11 +454,12 @@ def save_mp3(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> bool:
     """False (and no file) if cancelled. The file only gets its real name once it is complete."""
-    if sr > MAX_SR:                                 # MP3 tops out at 48 kHz
+    if sr not in _MP3_RATES:
         audio, sr = _resample(audio, sr, MAX_SR)
     tmp = path.with_name(f".{path.stem}{_PART}")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        open(tmp, "wb").close()                     # says why if it can't; AudioFile doesn't
         with AudioFile(str(tmp), "w", samplerate=sr, num_channels=2, quality="320K") as f:
             for i in range(0, audio.shape[1], sr * 5):
                 if cancelled():
@@ -452,7 +477,7 @@ def save_mp3(
         if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
             raise SongError("The disk is full.") from None
         raise SongError(f"The folder {path.parent} can't be written to. Pick another folder.") from exc
-    except RuntimeError as exc:                     # the MP3 writer stopped half way
+    except (RuntimeError, ValueError) as exc:       # the MP3 writer stopped half way
         raise SongError("The song couldn't be written. The disk may be full.") from exc
     finally:
         try:
@@ -462,6 +487,7 @@ def save_mp3(
 
 
 _PART = ".part.mp3"
+_MP3_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 
 
 def _write_tags(path: Path, title: str, artist: str | None) -> None:

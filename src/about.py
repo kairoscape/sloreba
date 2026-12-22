@@ -57,7 +57,7 @@ class AboutDialog(QtWidgets.QDialog):
             b = set_role(QtWidgets.QPushButton(text), "kind", "link")
             b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
             b.setAutoDefault(False)
-            b.clicked.connect(fn)
+            b.clicked.connect(lambda _checked=False, f=fn: f())
             row.addWidget(b)
         row.addStretch(1)
         lay.addLayout(row)

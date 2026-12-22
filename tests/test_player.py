@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import sys
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
-from src.player import BLOCK, Player
+from src.player import BLOCK, Player, _refresh_devices as REFRESH
 
 from .fakes import Sandbox
 
@@ -40,6 +44,42 @@ class PlayerTest(unittest.TestCase):
         self.assertFalse(p.ended)
         self.assertTrue(p.is_playing)
         self.assertAlmostEqual(p.fraction, 0.3, delta=0.15)
+
+    def test_holding_an_arrow_key_moves_all_the_way(self):
+        p = self.player
+        p.load(np.zeros((2, 44100 * 60), np.float32), 44100)
+        p.play()
+        out = np.zeros((BLOCK, 2), np.float32)
+        for _ in range(5):
+            self.filled(lambda q: len(q) > 0)
+            p.seek((p.position_seconds + 5) / p.source_seconds)
+            p._callback(out, BLOCK, None, None)
+        self.assertGreater(p.position_seconds, 24.9)
+
+    def test_sound_comes_back_after_the_sound_service_restarts(self):
+        class Fake:
+            class PortAudioError(Exception):
+                pass
+
+            up, broken = True, True
+
+            def _terminate(self):
+                if not self.up:
+                    raise self.PortAudioError("not initialized")
+                self.up = False
+
+            def _initialize(self):
+                if self.broken:
+                    raise self.PortAudioError("service restarting")
+                self.up = True
+
+        fake = Fake()
+        with mock.patch.dict(sys.modules, {"sounddevice": fake}), contextlib.redirect_stderr(io.StringIO()):
+            REFRESH()
+            self.assertFalse(fake.up)
+            fake.broken = False
+            REFRESH()
+        self.assertTrue(fake.up)
 
 
 if __name__ == "__main__":

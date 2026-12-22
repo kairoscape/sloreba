@@ -13,11 +13,10 @@ import numpy as np
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import sounddevice as sd  # noqa: E402
 from pedalboard.io import AudioFile  # noqa: E402
 from PySide6 import QtCore, QtWidgets  # noqa: E402
 
-from src import player as player_module  # noqa: E402
+from src import player as player_module, settings  # noqa: E402
 
 _app = None
 
@@ -45,13 +44,14 @@ class Card:
 
     def __init__(self) -> None:
         self.present = True
+        self.name = "speakers"
         self.opened = 0
 
 
 class FakeStream:
     def __init__(self, card: Card, sr: int, callback) -> None:
         if not card.present:
-            raise sd.PortAudioError("Error querying device -1")
+            raise OSError("Error querying device -1")
         card.opened += 1
         self.card, self.sr, self.callback = card, sr, callback
         self.active = False
@@ -96,13 +96,14 @@ class Sandbox:
             mock.patch.object(player_module, "_open_output", lambda sr, cb: FakeStream(self.card, sr, cb)),
             mock.patch.object(player_module, "_refresh_devices", lambda: None),
             mock.patch.object(player_module, "SILENT_FOR", 0.2),
+            mock.patch.object(player_module, "LOOK_EVERY", 0.05),
+            mock.patch("src.default_device.current", lambda: self.card.name),
             mock.patch("src.tray.Tray.available", staticmethod(lambda: False)),
             mock.patch("src.media_keys.MediaKeys.start", lambda self: None),
         ]
         for p in self._patches:
             p.start()
-        from src import settings
-
+        settings._cache.clear()
         settings.set_save_dir(self.dir / "saved")
         self.windows = []
         return self
@@ -118,7 +119,7 @@ class Sandbox:
 
     def __exit__(self, *exc) -> None:
         for w in self.windows:
-            w._shut_down()
+            w.shut_down()
         pump(seconds=0.05)
         for p in self._patches:
             p.stop()

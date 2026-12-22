@@ -73,6 +73,54 @@ class FilesTest(unittest.TestCase):
                 c.mux(s.encode(f))
             c.mux(s.encode(None))
 
+    @unittest.skipUnless(audio_io.can_decode_everything(), "needs PyAV or ffmpeg")
+    def test_damaged_spot_does_not_cost_the_song(self):
+        path = self.dir / "a.m4a"
+        self._encode(path, "aac")
+        data = bytearray(path.read_bytes())
+        at = data.index(b"mdat") + 4 + 6000
+        data[at:at + 200] = bytes(range(200))
+        path.write_bytes(data)
+        audio, sr = load_audio(str(path))
+        self.assertGreater(audio.shape[1] / sr, 1.2)
+
+    @unittest.skipUnless(audio_io.can_decode_everything(), "needs PyAV or ffmpeg")
+    def test_mp3_that_does_not_say_how_long_it_is(self):
+        path = self.dir / "v.mp3"
+        t = np.arange(44100 * 12) / 44100
+        x = np.stack([0.5 * np.sin(2 * np.pi * 330 * t) * (t > 6)] * 2).astype(np.float32)     # quiet, then loud
+        with audio_io.AudioFile(str(path), "w", samplerate=44100, num_channels=2, quality="V5") as f:
+            f.write(x)
+        data = path.read_bytes()
+        info = max(data.find(b"Xing"), data.find(b"Info"))
+        if info >= 0:                                        # break the header with the length
+            path.write_bytes(data[:info] + bytes(120) + data[info + 120:])
+        audio, sr = load_audio(str(path))
+        self.assertAlmostEqual(audio.shape[1] / sr, 12, delta=0.3)
+
+    def test_vorbis_surround_channels(self):
+        path = str(self.dir / "s.ogg")
+        song(Path(path), 0.2)
+        vorbis = np.zeros((6, 4410), np.float32)
+        vorbis[1] = 0.5                                      # Vorbis keeps the centre second
+
+        class Fake:
+            frames, samplerate, exact_duration_known = 4410, 44100, True
+            __enter__ = lambda self: self                    # noqa: E731
+            __exit__ = lambda self, *a: None                 # noqa: E731
+            read = lambda self, n: vorbis                    # noqa: E731
+        with mock.patch.object(audio_io, "AudioFile", lambda p: Fake()):
+            out, _ = load_audio(path)
+        self.assertAlmostEqual(float(out[0, 0]), float(out[1, 0]), places=5)
+        self.assertGreater(float(out[0, 0]), 0.3)
+
+    def test_saving_where_it_is_not_allowed(self):
+        x = np.zeros((2, 4410), np.float32)
+        with mock.patch("builtins.open", side_effect=PermissionError(13, "no")):
+            with self.assertRaisesRegex(SongError, "another folder"):
+                save_mp3(x, 44100, self.dir / "x.mp3")
+        self.assertTrue(save_mp3(x, 37800, self.dir / "odd.mp3"))
+
     def test_ffmpeg_never_from_the_current_folder(self):
         name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
         (self.dir / name).write_bytes(b"")
@@ -120,9 +168,16 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual((settings.get("play/shuffle"), settings.get("play/volume")), (True, 0.4))
             settings.put("window/mini_position", "-120,40")
             self.assertEqual(settings.pair("window/mini_position"), (-120, 40))
+            for text, good in (("nan", 1.0), ("abc", 1.0), ("", 1.0), ("7", 1.0), ("0.5", 0.5)):
+                settings._store().setValue("play/volume", text)
+                settings._cache.clear()
+                self.assertEqual(settings.get("play/volume"), good, text)
+            broken = settings.sound_from_text('{"speed": 0, "pitch": 99999, "reverb": NaN, "bass": 1e999}')
+            self.assertEqual((broken.speed, broken.pitch, broken.reverb, broken.bass), (0.5, 12.0, 0.0, 0.0))
             settings.put("window/size", "huge")
             self.assertIsNone(settings.pair("window/size"))
             settings._store().clear()
+            settings._cache.clear()
             old = settings._store("Slowverb")
             old.setValue("look/theme", "light")
             old.sync()

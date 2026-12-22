@@ -8,6 +8,7 @@ Stored in a plain .ini file (not the registry), so it is easy to read and to res
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import asdict, fields, replace
 from pathlib import Path
@@ -35,6 +36,7 @@ def adopt_old_settings() -> None:
         for key in old.allKeys():
             new.setValue(key, old.value(key))
         new.sync()
+        _cache.clear()
 
 
 # --- simple values: name -> default. Read with get(), changed with put(). -------------------
@@ -49,17 +51,40 @@ _SIMPLE = {
 }
 
 
+_cache: dict[str, object] = {}          # asked for many times a second while playing
+
+
 def get(key: str):
+    if key not in _cache:
+        _cache[key] = _read(key)
+    return _cache[key]
+
+
+def _read(key: str):
+    """The saved value, or the default for a hand-edited, broken one."""
     default = _SIMPLE[key]
-    try:
-        return _store().value(key, default, type(default))
-    except (TypeError, ValueError, SystemError):    # a hand-edited, broken value
+    raw = _store().value(key)
+    if raw is None:
         return default
+    if isinstance(raw, list):                       # Qt reads "10,20" without quotes as a list
+        raw = ",".join(map(str, raw))
+    raw = str(raw)
+    if isinstance(default, bool):
+        return {"true": True, "1": True, "false": False, "0": False}.get(raw.lower(), default)
+    if isinstance(default, float):                  # all of these go from 0 to 1
+        try:
+            number = float(raw)
+        except ValueError:
+            return default
+        return number if 0 <= number <= 1 else default
+    return raw
 
 
 def put(key: str, value) -> None:
+    value = type(_SIMPLE[key])(value)
+    _cache[key] = value
     s = _store()
-    s.setValue(key, type(_SIMPLE[key])(value))
+    s.setValue(key, value)
     s.sync()
 
 
@@ -95,6 +120,9 @@ def sound_to_text(p: Params) -> str:
     return json.dumps(d, sort_keys=True)
 
 
+_RANGES = {"speed": (0.5, 2.0), "pitch": (-12.0, 12.0), "reverb": (0.0, 1.0), "bass": (0.0, 1.0)}
+
+
 def sound_from_text(text: str) -> Params:
     """The sound saved earlier. Unknown or broken values fall back to defaults, never an error."""
     try:
@@ -105,9 +133,15 @@ def sound_from_text(text: str) -> Params:
             if name in known and isinstance(value, (bool, int, float)) and not (
                 isinstance(value, bool) != isinstance(getattr(p, name), bool)
             ):
-                p = replace(p, **{name: type(getattr(p, name))(value)})
+                value = type(getattr(p, name))(value)
+                if name in _RANGES:
+                    if not math.isfinite(value):
+                        continue
+                    low, high = _RANGES[name]
+                    value = min(max(value, low), high)
+                p = replace(p, **{name: value})
         return p
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):
         return Params()
 
 

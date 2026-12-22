@@ -16,19 +16,28 @@ import threading
 import time
 
 import numpy as np
-import sounddevice as sd
-
+from . import default_device
 from .dsp import FxChain, Params
 from .stream import Reader, song_times, topology
 
 BLOCK = 1024
+LOOK_EVERY = 1.0    # seconds between checks whether the system switched to other speakers
 SILENT_FOR = 1.5    # seconds without a call from the sound card before it counts as gone
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
 
 
-def _open_output(sr: int, callback) -> sd.OutputStream:
+def _sounddevice():
+    """The sound library. Imported on use: importing it already fails when the computer's sound
+    service isn't running, and then the app must still open, and work once it is."""
+    import sounddevice
+
+    return sounddevice
+
+
+def _open_output(sr: int, callback):
     """The sound card. On Windows, WASAPI: low lag, and Windows resamples if the song's rate
     differs from the speakers' (44.1 vs 48 kHz). The older default (MME) adds a lot of delay."""
+    sd = _sounddevice()
     opts = dict(samplerate=sr, channels=2, dtype="float32", blocksize=BLOCK, latency=0.15, callback=callback)
     if sys.platform == "win32":
         try:
@@ -43,11 +52,15 @@ def _open_output(sr: int, callback) -> sd.OutputStream:
 
 def _refresh_devices() -> None:
     """Make PortAudio look again at which sound devices exist. Only with no stream open."""
-    try:
-        sd._terminate()
-        sd._initialize()
-    except sd.PortAudioError:
-        pass
+    sd = sys.modules.get("sounddevice")
+    if sd is None:
+        return
+    # Two steps: if starting failed last time there is nothing to stop, but it must start again.
+    for step in (sd._terminate, sd._initialize):
+        try:
+            step()
+        except sd.PortAudioError as exc:
+            print(f"sound: {exc}", file=sys.stderr)
 
 
 class Player:
@@ -58,8 +71,11 @@ class Player:
         self._sr = 44100
         self._reader: Reader | None = None
         self._fx: FxChain | None = None
-        self._stream: sd.OutputStream | None = None
+        self._stream = None
         self._stream_sr = 0
+        self._stream_device: str | None = None     # the system's speakers when it was opened
+        self._system_device: str | None = None     # and now, as far as we know
+        self._looked = 0.0
         self._beat = 0.0                           # when the sound card last asked for audio
         self._volume = 1.0
 
@@ -212,9 +228,10 @@ class Player:
     # --- sound card ------------------------------------------------------------------------
     def check_output(self) -> bool:
         """Call regularly while playing. If the sound card went away (headphones unplugged, a
-        Bluetooth speaker switched off), carry on with the one the system uses now. False, and
+        Bluetooth speaker switched off) or the system switched to another one (headphones plugged
+        in), carry on with the one the system uses now. False, and
         paused, when there is none left."""
-        if not self._playing or self._alive():
+        if not self._playing or (self._alive() and not self._moved()):
             return True
         if self._ensure_stream(self._sr):
             return True
@@ -223,11 +240,23 @@ class Player:
             self._gain = 0.0
         return False
 
+    def _moved(self, now: bool = False) -> bool:
+        """Does the system play through other speakers than our stream does?"""
+        def look() -> None:
+            self._system_device = default_device.current()
+
+        if now:
+            look()
+        elif time.monotonic() - self._looked >= LOOK_EVERY:
+            self._looked = time.monotonic()
+            threading.Thread(target=look, daemon=True).start()       # takes ~25 ms: not on the UI thread
+        return self._system_device is not None and self._system_device != self._stream_device
+
     def _alive(self) -> bool:
         try:
             return (self._stream is not None and self._stream.active
                     and time.monotonic() - self._beat < SILENT_FOR)
-        except sd.PortAudioError:
+        except Exception:  # noqa: BLE001 - the device is gone
             return False
 
     def _close_stream(self) -> None:
@@ -235,23 +264,26 @@ class Player:
         if stream is not None:
             try:
                 stream.close()
-            except sd.PortAudioError:
+            except Exception:  # noqa: BLE001
                 pass                                # the device is already gone
 
     def _ensure_stream(self, sr: int) -> bool:
-        if self._stream is not None and self._stream_sr == sr and self._alive():
+        gone = self._stream is not None and (not self._alive() or self._moved(now=True))
+        if self._stream is not None and self._stream_sr == sr and not gone:
             return True
-        gone = self._stream is not None and not self._alive()
         self._close_stream()
         for attempt in range(2):
             if gone or attempt:
                 _refresh_devices()                  # PortAudio only lists devices when it starts
+            device = default_device.current()
             try:
                 stream = _open_output(sr, self._callback)
                 self._beat = time.monotonic()
                 stream.start()
-            except (sd.PortAudioError, ValueError, OSError):
+            except Exception as exc:  # noqa: BLE001 - no device, or no sound service at all
+                print(f"sound: {exc}", file=sys.stderr)
                 continue
+            self._stream_device = self._system_device = device
             self._stream, self._stream_sr = stream, sr
             return True
         return False

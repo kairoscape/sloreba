@@ -388,6 +388,7 @@ class VolumeButton(IconButton):
         action.setDefaultWidget(box)
         self._menu.addAction(action)
         self.clicked.connect(self._show)
+        self._wheel = 0
 
     def set_volume(self, v: float) -> None:
         self.slider.setValue(round(v * 100))
@@ -407,7 +408,10 @@ class VolumeButton(IconButton):
         self.slider.setFocus()
 
     def wheelEvent(self, e) -> None:  # noqa: N802
-        self.slider.setValue(self.slider.value() + (5 if e.angleDelta().y() > 0 else -5))
+        self._wheel += e.angleDelta().y()            # touchpads send many small steps
+        notches = int(self._wheel / 120)
+        self._wheel -= notches * 120
+        self.slider.setValue(self.slider.value() + 5 * notches)
         e.accept()
 
 
