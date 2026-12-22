@@ -9,6 +9,9 @@ The first version for everyone.
   so you can share it.
 - Much lighter: while a song plays, the window itself needs about 1% of one processor core.
 - The song's own work goes before other programs', so it keeps playing without gaps when your computer is busy.
+- The window opens in the middle of the screen, and keeps the size you gave it.
+- The reverb rings out at the end of a song, as it does in a saved one.
+- After a minute of silence Sloreba lets go of the speakers, so a laptop can go to sleep.
 - The fade time of an effect can be read again.
 
 ## 0.9.1 (2026-12-22)

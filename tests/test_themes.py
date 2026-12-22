@@ -8,7 +8,7 @@ import random
 import unittest
 from unittest import mock
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src import desktop, settings, themes
 from src.settings_window import SettingsDialog, ThemeEditor
@@ -206,8 +206,126 @@ class SettingsTest(unittest.TestCase):
 
     def test_a_theme_file_dropped_in_the_folder_shows_up(self):
         save("From a friend", {"accent": "#38BDF8"})
-        self.d.fill()
+        self.come_back()
         self.assertEqual(self.d.swatches[-1].theme.name, "From a friend")
+
+    def come_back(self) -> None:
+        """From the themes folder, to Settings."""
+        with mock.patch.object(self.d, "isActiveWindow", lambda: True), \
+                mock.patch.object(self.d, "isVisible", lambda: True):
+            self.d.changeEvent(QtCore.QEvent(QtCore.QEvent.Type.ActivationChange))
+
+    def test_a_broken_file_is_named_when_you_come_back(self):
+        themes.own_folder().mkdir(parents=True, exist_ok=True)
+        (themes.own_folder() / f"{'x' * 120}.json").write_text('{"accent": "red"}')
+        self.come_back()
+        self.assertFalse(self.d.wrong.isHidden())
+        self.assertIn("xxx…", self.d.wrong.text())
+        self.assertLess(self.d.minimumSizeHint().width(), 640)
+
+    def test_changing_the_file_of_the_theme_in_use_changes_the_app(self):
+        theme = save("Mine", {"accent": "#FF6666"})
+        self.w._keep_theme(theme)
+        self.d.fill()
+        theme.path.write_text('{"name": "Mine", "accent": "#66FF66", "dark": {"card": "#101010"}}')
+        self.come_back()
+        self.assertEqual(self.w.theme.colors, {"accent": "#66FF66", "dark": {"card": "#101010"}})
+        self.assertEqual(C["accent"], self.w.theme.palette(C["light"])["accent"])
+
+    def test_editing_keeps_what_was_written_by_hand(self):
+        self.w._set_mode("dark")
+        theme = save("Mine", {"accent": "#FF6666"})
+        by_hand = {"name": "Mine", "author": "me", "accent": "#FF6666", "dark": {"accent": "#8585FF", "note": "x"},
+                   "light": {"accent": "#AA0000", "background": "#FFF0F0", "text": "#111111"}}
+        theme.path.write_text(json.dumps(by_hand))
+        self.w._keep_theme(find(theme.id))
+        shown = C["accent"]
+
+        def edit(*steps):
+            def go(editor):
+                self.assertEqual(C["accent"], shown)                 # opening it changes nothing
+                for step in steps:
+                    step(editor)
+                editor._save()
+                return 1
+            with mock.patch.object(ThemeEditor, "exec", go):
+                self.d._edit()
+            return json.loads(theme.path.read_text("utf-8"))
+
+        def give_up(editor):
+            def choose(dialog):
+                dialog.setCurrentColor(QtGui.QColor("#00FF00"))
+                return 0
+            with mock.patch.object(QtWidgets.QColorDialog, "exec", choose):
+                editor.spots["accent"].click()
+            self.assertEqual((editor.spots["accent"].color, C["accent"]), ("#8585FF", shown))
+
+        self.assertEqual(edit(lambda e: e.name.setText("Yours"), give_up), by_hand | {"name": "Yours"})
+        after = edit(lambda e: e.spots["accent"]._take("#00ff00"))
+        self.assertEqual(after, by_hand | {"name": "Yours", "accent": "#00FF00", "dark": {"note": "x"},
+                                           "light": {"background": "#FFF0F0", "text": "#111111"}})
+
+    def test_enter_presses_the_button_that_has_the_focus(self):
+        editor = ThemeEditor(self.d, self.w.theme, True, self.d._try)
+        self.addCleanup(editor.deleteLater)
+        cancel = next(b for b in editor.findChildren(QtWidgets.QPushButton) if b.text() == "Cancel")
+        for d in (editor, self.d):
+            d.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            d.show()
+        for d, b in ((editor, cancel), (self.d, self.d.mode_btns["light"])):
+            b.setFocus()
+            QtTest.QTest.keyClick(b, QtCore.Qt.Key.Key_Return)
+        self.assertEqual((editor.result(), own()[0], settings.theme_name()), (0, [], "light"))
+        self.assertTrue(self.d.isVisible())
+
+    def test_the_computer_going_light_changes_open_windows_too(self):
+        self.w._set_mode("")
+        editor = ThemeEditor(self.d, self.w.theme, True, self.d._try)
+        self.addCleanup(editor.deleteLater)
+        editor.spots["accent"]._take("#ff6666")
+        with mock.patch.object(self.w, "_is_light", lambda: True):
+            QtGui.QGuiApplication.styleHints().colorSchemeChanged.emit(QtCore.Qt.ColorScheme.Light)
+            tried = themes.Theme("x", "", editor._all()).palette(True)
+            self.assertEqual((C["light"], C["accent"]), (True, tried["accent"]))
+            for d in (self.d, editor):
+                self.assertIn(tried["accent"], d.styleSheet())
+            self.assertEqual(self.d.swatches[0].colors, themes.included()[0].palette(True))
+
+    def test_closed_dialogs_are_let_go(self):
+        def dialogs():
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            return len(self.w.findChildren(QtWidgets.QDialog))
+        before = dialogs()
+        with mock.patch.object(QtWidgets.QDialog, "exec", lambda d: 0):
+            for _ in range(3):
+                self.w._settings()
+                self.w._about()
+                self.w._choose_song()
+                self.d._make()
+        self.assertEqual(dialogs(), before)
+
+    def test_the_keyboard_keeps_its_place_and_the_theme_in_use_is_in_sight(self):
+        for i in range(24):
+            last = save(f"T{i:02d}", {"accent": "#38BDF8"})
+        self.w._keep_theme(last)
+        self.d.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.d.fill()
+        self.d.show()
+        pump(seconds=0.1)
+        chosen = next(s for s in self.d.swatches if s.isChecked())
+        self.assertTrue(self.d._scroll.viewport().rect().intersects(
+            QtCore.QRect(chosen.mapTo(self.d._scroll.viewport(), QtCore.QPoint(0, 0)), chosen.size())))
+        self.d.activateWindow()
+        self.d.swatches[3].setFocus()
+        QtTest.QTest.keyClick(self.d.swatches[3], QtCore.Qt.Key.Key_Space)
+        pump(seconds=0.1)
+        self.assertEqual(self.w.theme.id, self.d.swatches[3].theme.id)
+        self.assertIs(self.d.focusWidget(), self.d.swatches[3])
+        QtTest.QTest.keyClick(self.d.swatches[3], QtCore.Qt.Key.Key_Tab)
+        self.assertIs(self.d.focusWidget(), self.d.swatches[4])
+        self.d.swatches[-1].setFocus()
+        QtTest.QTest.keyClick(self.d.swatches[-1], QtCore.Qt.Key.Key_Tab)
+        self.assertIs(self.d.focusWidget(), self.d.make_btn)
 
 
 class LightWorkTest(unittest.TestCase):

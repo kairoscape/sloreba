@@ -23,6 +23,9 @@ from .stream import Reader, song_times, topology
 BLOCK = 1024
 LOOK_EVERY = 1.0    # seconds between checks whether the system switched to other speakers
 SILENT_FOR = 1.5    # seconds without a call from the sound card before it counts as gone
+REST_AFTER = 60.0   # seconds of silence before the sound card is let go (taking it again can take a moment)
+RING_OUT = 2.5      # seconds the reverb may go on after the song, as in a saved file
+QUIET = 10 ** (-70 / 20)
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
 
 
@@ -96,6 +99,7 @@ class Player:
         self._system_device: str | None = None     # and now, as far as we know
         self._looked = 0.0
         self._beat = 0.0                           # when the sound card last asked for audio
+        self._idle_since: float | None = None
         self._volume = 1.0
 
         self._params = Params()
@@ -104,6 +108,8 @@ class Player:
         self._playing = False
         self._gain = 0.0                           # callback-side ramp
         self._position = 0.0                       # source frame being heard
+        self._ringing: int | None = None           # after the song: samples the reverb may still ring
+        self._over = False                         # everything there is to hear is in the queue
         self.ended = False                         # set when playback reaches the end
         self.underruns = 0
 
@@ -122,6 +128,7 @@ class Player:
             self._sr = sr
             self._reader = Reader(audio, sr, self._params, 0)
             self._fx = FxChain(sr, self._params)
+            self._ringing, self._over = None, False
             self._pending_seek = None
             self._position = 0.0
             self.ended = False
@@ -142,7 +149,7 @@ class Player:
         if not self._ensure_stream(self._sr):
             return False
         with self._cond:
-            if self.ended or (self._reader is not None and self._reader.done and not self._queue):
+            if self.ended or (self._over and not self._queue):
                 self._pending_seek = 0.0
             self.ended = False
             self._playing = True
@@ -164,6 +171,8 @@ class Player:
             if self._audio is None:
                 return
             target = float(np.clip(fraction, 0, 1)) * self._audio.shape[1]
+            if self.ended:                          # it ended a moment ago and nobody has noticed yet:
+                self._playing = True                # then it hasn't stopped
             self.ended = False
             self._jumps += 1
             if self._playing:
@@ -171,6 +180,7 @@ class Player:
             else:                                   # silent: just jump
                 self._queue.clear()
                 self._reader = Reader(self._audio, self._sr, self._params, target)
+                self._ringing, self._over = None, False
                 self._pending_seek = None
             self._position = target
             self._cond.notify()
@@ -206,7 +216,7 @@ class Player:
             self._reader is not None
             and (self._playing or self._pending_seek is not None)
             and len(self._queue) < AHEAD
-            and not (self._reader.done and self._pending_seek is None)
+            and not (self._over and self._pending_seek is None)
         )
 
     def _produce(self) -> None:
@@ -220,12 +230,13 @@ class Player:
                 reader, fx, p = self._reader, self._fx, self._params
                 seek, self._pending_seek = self._pending_seek, None
                 audio, sr = self._audio, self._sr
-                started, jumps = reader, self._jumps
+                started, jumps, ringing = reader, self._jumps, self._ringing
 
             fx.params = p
             if seek is None and topology(p) != reader.topology:
                 seek = reader.position              # tape mode toggled etc.: rebuild in place
             if seek is not None:
+                ringing = None
                 new = Reader(audio, sr, p, seek)
                 old_block = reader.pull(BLOCK)
                 start = new.position
@@ -233,17 +244,25 @@ class Player:
                 ramp = np.linspace(0, 1, BLOCK, dtype=np.float32)
                 block = old_block * (1 - ramp) + new_block * ramp
                 reader = new
+            elif ringing is not None:               # the song is over, its reverb isn't
+                start = reader.position
+                block = np.zeros((2, BLOCK), np.float32)
             else:
                 reader.set_params(p)
                 start = reader.position
                 block = reader.pull(BLOCK)
             pos = reader.position
             out = fx.process(block, song_times(start, pos, BLOCK, sr) if p.moments else None)
+            over = False
+            if reader.done:
+                ringing = int(sr * RING_OUT) if ringing is None else ringing - BLOCK
+                over = p.reverb <= 0 or ringing <= 0 or float(np.abs(out).max()) < QUIET
 
             with self._cond:
                 if self._reader is started:         # UI didn't load/jump meanwhile
                     self._reader = reader
-                    self._queue.append((out, pos, reader.done, jumps))
+                    self._ringing, self._over = ringing, over
+                    self._queue.append((out, pos, over, jumps))
 
     # --- sound card ------------------------------------------------------------------------
     def check_output(self) -> bool:
@@ -259,6 +278,18 @@ class Player:
             self._playing = False
             self._gain = 0.0
         return False
+
+    def rest(self) -> None:
+        """Call regularly. After a while without music, let go of the sound card: as long as an app holds
+        it, a laptop may not go to sleep. play() takes it again."""
+        if self._playing or self._stream is None:
+            self._idle_since = None
+        elif self._idle_since is None:
+            self._idle_since = time.monotonic()
+        elif time.monotonic() - self._idle_since >= REST_AFTER:
+            self._idle_since = None
+            self._gain = 0.0
+            self._close_stream()
 
     def _moved(self, now: bool = False) -> bool:
         """Does the system play through other speakers than our stream does?"""
@@ -288,7 +319,9 @@ class Player:
                 pass                                # the device is already gone
 
     def _ensure_stream(self, sr: int) -> bool:
-        gone = self._stream is not None and (not self._alive() or self._moved(now=True))
+        # Also after a rest: other speakers may have come since, and PortAudio doesn't know them yet.
+        gone = self._stream_device is not None and self._moved(now=True)
+        gone = gone or (self._stream is not None and not self._alive())
         if self._stream is not None and self._stream_sr == sr and not gone:
             return True
         self._close_stream()

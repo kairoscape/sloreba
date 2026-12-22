@@ -11,6 +11,9 @@ from unittest import mock
 
 import numpy as np
 
+from src import player as player_module
+from src.audio_io import render
+from src.dsp import PRESETS
 from src.player import BLOCK, Player, _refresh_devices as REFRESH
 
 from .fakes import Sandbox
@@ -55,6 +58,58 @@ class PlayerTest(unittest.TestCase):
             p.seek((p.position_seconds + 5) / p.source_seconds)
             p._callback(out, BLOCK, None, None)
         self.assertGreater(p.position_seconds, 24.9)
+
+    def hear(self, p, most=400):
+        """Everything it plays, until the song is over."""
+        out, heard = np.zeros((BLOCK, 2), np.float32), []
+        while not p.ended and len(heard) < most:
+            self.filled(lambda q: len(q) > 0)
+            p._callback(out, BLOCK, None, None)
+            heard.append(out.copy())
+        return np.concatenate(heard)
+
+    def test_the_reverb_rings_out_like_in_the_saved_file(self):
+        noise = np.random.default_rng(1).uniform(-0.3, 0.3, (2, 44100)).astype(np.float32)
+        for name in ("Slowed + Reverb", "Nightcore"):
+            with self.subTest(name):
+                p = self.player
+                p.set_params(PRESETS[name])
+                p.load(noise, 44100)
+                p.play()
+                heard = self.hear(p)
+                self.assertTrue(p.ended)
+                saved = render(noise, 44100, PRESETS[name])
+                self.assertAlmostEqual(len(heard) / 44100, saved.shape[1] / 44100, delta=0.15)
+                self.assertLess(np.abs(heard[-200:]).max(), 0.01 if PRESETS[name].reverb else 1)
+
+    def test_a_jump_while_the_reverb_rings_goes_back_into_the_song(self):
+        p = self.player
+        p.set_params(PRESETS["Slowed + Reverb"])
+        noise = np.random.default_rng(1).uniform(-0.3, 0.3, (2, 44100)).astype(np.float32)
+        for paused in (False, True):
+            p.load(noise, 44100)
+            p.play()
+            out = np.zeros((BLOCK, 2), np.float32)
+            while p._ringing is None:
+                self.filled(lambda q: len(q) > 0)
+                p._callback(out, BLOCK, None, None)
+            if paused:
+                p.pause()
+            p.seek(0.1)
+            p.play()
+            self.assertGreater(len(self.hear(p)), 44100 * 0.9)
+
+    def test_a_jump_right_after_the_end_goes_on_playing(self):
+        p = self.player
+        p.load(np.zeros((2, 44100), np.float32), 44100)
+        p.play()
+        self.hear(p)
+        self.assertFalse(p.is_playing)
+        p.seek(0.5)
+        self.assertTrue(p.is_playing)
+        p.pause()                                            # but a song that stopped stays stopped
+        p.seek(0.2)
+        self.assertFalse(p.is_playing)
 
     def test_sound_comes_back_after_the_sound_service_restarts(self):
         class Fake:

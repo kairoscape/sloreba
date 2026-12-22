@@ -15,6 +15,7 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src import main_window, settings
 from src.audio_io import load_audio
+from src.widgets import load_font
 
 from .fakes import Sandbox, pump, song
 
@@ -64,6 +65,24 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(pump(lambda: w.player.position_seconds > at + 0.3))
         self.assertTrue(pump(lambda: settings.get("play/volume") == 0.0))
 
+    def test_a_paused_app_lets_go_of_the_sound_card(self):
+        with mock.patch("src.player.REST_AFTER", 0.3):
+            w = self.open(self.album(seconds=120)[0])
+            pump(seconds=0.6)
+            self.assertIsNotNone(w.player._stream)            # never while it plays
+            w._toggle_play()
+            self.assertTrue(pump(lambda: w.player._stream is None))
+            at = w.player.position_seconds
+            w._toggle_play()
+            self.assertTrue(pump(lambda: w.player.position_seconds > at + 0.2))
+            w._toggle_play()
+            self.assertTrue(pump(lambda: w.player._stream is None))
+            looked = []
+            self.box.card.name = "headphones"                 # plugged in meanwhile
+            with mock.patch("src.player._refresh_devices", lambda: looked.append(1)):
+                w._toggle_play()
+            self.assertEqual((looked, w.player._stream_device), ([1], "headphones"))
+
     def test_the_fade_time_can_be_read(self):
         w = self.open(self.album(seconds=40)[0])
         w._add_moment("underwater")
@@ -87,6 +106,50 @@ class WindowTest(unittest.TestCase):
         w._pick_track(3)
         self.assertTrue(pump(lambda: w._title.endswith("A4")))
         self.assertEqual(w._index, 3)
+
+    def test_pause_while_a_song_is_being_opened_counts(self):
+        songs = self.album(n=3)
+        for press, plays in ((["_toggle_play"], False), (["_toggle_play"] * 2, True), (["_stop"], False)):
+            with self.subTest(press):
+                w = self.open(songs[0])
+                w._prefetched = None
+
+                def slow(path, *more):
+                    time.sleep(0.2)
+                    return load_audio(path)
+                with mock.patch.object(main_window, "load_audio", slow):
+                    w._play_at(2)
+                    self.assertIsNotNone(w._target)
+                    for name in press:
+                        getattr(w, name)()
+                    self.assertTrue(pump(lambda: w._target is None))
+                self.assertEqual((w._path, w.player.is_playing), (songs[2], plays))
+
+    def test_a_jump_shows_at_once(self):
+        w = self.open(self.album(seconds=240)[0])
+        w._toggle_play()
+        before = w.pos_label.text()
+        w._nudge(30)
+        self.assertNotEqual(w.pos_label.text(), before)
+        w.mini.show()
+        w.mini.seek.emit(0.5)
+        self.assertAlmostEqual(w.mini.line.fraction, 0.5, places=2)
+
+    def test_opens_in_the_middle_of_the_screen(self):
+        settings.put("window/size", "900,600")
+        w = self.box.window()
+        room = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+        off = w.geometry().center() - room.center()
+        self.assertLessEqual(max(abs(off.x()), abs(off.y())), 2)
+        self.assertTrue(room.contains(w.geometry()))
+
+    def test_long_album_names_end_in_dots_inside_their_box(self):
+        load_font()
+        w = self.open(self.album("A rather long album name here (Deluxe Edition)")[0])
+        pump(seconds=0.1)
+        inner = w.album_label._label
+        self.assertTrue(inner.text().endswith("…"))
+        self.assertLessEqual(inner.fontMetrics().horizontalAdvance(inner.text()), inner.width())
 
     def test_another_folder_while_loading(self):
         self.slow_loading()

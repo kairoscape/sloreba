@@ -48,6 +48,7 @@ if sys.platform == "win32":
 
     NCCALCSIZE, NCHITTEST, NCMOUSEMOVE, NCLDOWN, NCLUP, NCLDOUBLE, NCLEAVE = (
         0x83, 0x84, 0xA0, 0xA1, 0xA2, 0xA3, 0x2A2)
+    SETTINGCHANGE = 0x1A
     CAPTION, MAXBUTTON, TOP, TOPLEFT, TOPRIGHT = 2, 9, 12, 13, 14
 
 
@@ -135,14 +136,19 @@ class GlassWindow:
 
     buttons: WindowButtons | None = None
     strip = STRIP
+    _resizable = False
     _grips: tuple = ()
     _wash: tuple | None = None               # (what for, tint and light)
     _ground: tuple | None = None             # (what for, the finished background)
+    _look_again: QtCore.QTimer | None = None
 
     def set_up_glass(self, resizable: bool = True) -> None:
+        self._resizable = resizable              # first of all: Windows asks while the window is made
         self._follow = QtCore.QTimer(self, singleShot=True, interval=30)     # not on every step of a move
         self._follow.timeout.connect(self.update)
         desktop.changed.connect(self.update)
+        self._look_again = QtCore.QTimer(self, singleShot=True, interval=500)
+        self._look_again.timeout.connect(desktop.look)
         if not _native():
             self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)     # round corners
             self.setWindowFlag(Flag.FramelessWindowHint)
@@ -152,7 +158,8 @@ class GlassWindow:
                     E.TopEdge, E.BottomEdge, E.LeftEdge, E.RightEdge, E.TopEdge | E.LeftEdge,
                     E.TopEdge | E.RightEdge, E.BottomEdge | E.LeftEdge, E.BottomEdge | E.RightEdge))
             return
-        # Tell Qt that the space of the title bar is ours, or it would add its height to every size.
+        # Tell Qt that the space of the title bar is ours, or it would add its height to every size. The
+        # edges to resize by stay the system's (see _client_area); a window without them has all of it.
         # It only reads this when it makes the window: make it, measure, and make it again.
         self.create()
         handle = self.windowHandle()
@@ -160,7 +167,8 @@ class GlassWindow:
         if m.top():
             k = -handle.devicePixelRatio()
             handle.setProperty("_q_windowsCustomMargins", QtCore.QMargins(
-                *(round(k * side) for side in (m.left(), m.top(), m.right(), m.bottom()))))
+                *(round(k * side) for side in ((0, m.top(), 0, 0) if resizable
+                                               else (m.left(), m.top(), m.right(), m.bottom())))))
             handle.destroy()
             handle.create()
 
@@ -194,6 +202,7 @@ class GlassWindow:
             ground = self._wash[1]
             if behind is not None:
                 ground = QtGui.QPixmap(self._wash[1].size())
+                ground.fill(QtGui.QColor(C["canvas_low"]))      # for a part far outside the screen
                 g = QtGui.QPainter(ground)
                 g.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
                 g.drawImage(QtCore.QRectF(ground.rect()), behind,
@@ -204,7 +213,9 @@ class GlassWindow:
         p = QtGui.QPainter(self)
         if not _native() and not self.isMaximized():            # no system frame: our own corners
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            p.setBrush(QtGui.QBrush(self._ground[1]))
+            brush = QtGui.QBrush(self._ground[1])
+            brush.setTransform(QtGui.QTransform.fromScale(1 / dpr, 1 / dpr))     # it is in the screen's own pixels
+            p.setBrush(brush)
             p.setPen(QtGui.QPen(QtGui.QColor(C["edge"]), 1))
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
             return
@@ -250,6 +261,8 @@ class GlassWindow:
                 answer = self._client_area(m)
             elif m.message == NCHITTEST:
                 answer = self._what_is_at(m)
+            elif m.message == SETTINGCHANGE and self._look_again is not None:
+                self._look_again.start()                        # perhaps another wallpaper
             elif self.buttons is not None and m.message in (NCMOUSEMOVE, NCLDOWN, NCLUP, NCLDOUBLE, NCLEAVE):
                 answer = self._maximise_button(m)
             if answer is not None:
@@ -258,7 +271,7 @@ class GlassWindow:
 
     def _client_area(self, m) -> int | None:
         """The app gets the whole window but the invisible resize edges at the sides and the bottom."""
-        if self.buttons is None:                                # a window that can't be resized has no such edges
+        if not self._resizable:                                 # then it has no such edges
             return 0
         area = wintypes.RECT.from_address(m.lParam)
         dpi = _user.GetDpiForWindow(m.hWnd)

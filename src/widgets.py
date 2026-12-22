@@ -125,6 +125,13 @@ def plain(text: str = "", role: str | None = None) -> QtWidgets.QLabel:
     return set_role(label, "role", role) if role else label
 
 
+def run(dialog: QtWidgets.QDialog) -> int:
+    """Show it, wait for the answer, and let go of it: its parent would keep it until the app ends."""
+    answer = dialog.exec()
+    dialog.deleteLater()
+    return answer
+
+
 class ElidedLabel(QtWidgets.QWidget):
     """One line of text that ends in "…" when there is no room, so it can never widen the window."""
 
@@ -152,13 +159,15 @@ class ElidedLabel(QtWidgets.QWidget):
     def sizeHint(self) -> QtCore.QSize:  # noqa: N802
         self._label.ensurePolished()
         fm = self._label.fontMetrics()
-        return QtCore.QSize(fm.horizontalAdvance(self._full) + 4, fm.height() + 2)
+        m = self.contentsMargins()
+        return QtCore.QSize(fm.horizontalAdvance(self._full) + 4 + m.left() + m.right(), fm.height() + 2)
 
     def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802
         return QtCore.QSize(20, self.sizeHint().height())
 
     def _fit(self) -> None:
-        self._label.setText(self._label.fontMetrics().elidedText(self._full, self._mode, max(0, self.width())))
+        self._label.setText(self._label.fontMetrics().elidedText(
+            self._full, self._mode, max(0, self.contentsRect().width())))
 
     def resizeEvent(self, e) -> None:  # noqa: N802
         super().resizeEvent(e)
@@ -232,7 +241,14 @@ class SidePanel(QtWidgets.QFrame):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QtGui.QPainter(self)
-        p.fillRect(self.rect(), QtGui.QColor(C["side"]))
+        window = self.window()
+        if window.testAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground) and not window.isMaximized():
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)     # the window draws round corners itself
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(C["side"]))
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, 12, -0.5), 12, 12)
+        else:
+            p.fillRect(self.rect(), QtGui.QColor(C["side"]))
         p.fillRect(self.width() - 1, 0, 1, self.height(), QtGui.QColor(C["edge"]))
 
 

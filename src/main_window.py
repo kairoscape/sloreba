@@ -54,7 +54,7 @@ from .themes import Theme
 from .tray import Tray
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
-    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, plain, set_role,
+    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, plain, run, set_role,
     set_theme, soft_menu, tip,
 )
 
@@ -124,7 +124,7 @@ def say(parent, title: str, text: str, icon=QtWidgets.QMessageBox.Icon.Warning) 
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setText(text)
     title_bar_dark(box, not C["light"])
-    box.exec()
+    run(box)
 
 
 # --- song list -----------------------------------------------------------------------------
@@ -360,6 +360,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._prefetched: tuple | None = None
         self._skipped = 0                            # unreadable songs in a row
         self._interrupted = False                    # a song was playing when the wanted one was chosen
+        self._start_when_ready = True                # or was pause pressed while it is being opened
         self._path = ""
         self._listed: tuple | None = None
         self._audio: np.ndarray | None = None
@@ -381,7 +382,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.mini.play_pause.connect(self._toggle_play)
         self.mini.next.connect(self._next)
         self.mini.previous.connect(self._previous)
-        self.mini.seek.connect(self.player.seek)
+        self.mini.seek.connect(self._seek)
         self.mini.expand.connect(self.bring_forward)
         self.tray: Tray | None = None
         if Tray.available():
@@ -395,9 +396,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             ):
                 signal.connect(fn)
         self.media_keys = MediaKeys({"play_pause": self._toggle_play, "next": self._next,
-                                     "previous": self._previous, "stop": self.player.pause})
-        QtGui.QGuiApplication.styleHints().colorSchemeChanged.connect(
-            lambda _: None if theme_name() else self._apply_theme())
+                                     "previous": self._previous, "stop": self._stop})
+        QtGui.QGuiApplication.styleHints().colorSchemeChanged.connect(self._system_changed)
         clean_leftovers(save_dir())
 
         self._ticker = QtCore.QTimer(self)
@@ -426,8 +426,11 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         screen = QtGui.QGuiApplication.primaryScreen()
         if screen is not None:
             room = screen.availableGeometry()
-            w, h = min(w, room.width() - 20), min(h, room.height() - 50)     # 50: the title bar
+            w, h = min(w, room.width() - 20), min(h, room.height() - 50)
         self.resize(max(w, 600), max(h, 400))
+        if screen is not None:                       # Qt would only do this for the size it had when it was made
+            self.move(room.x() + max(0, room.width() - self.width()) // 2,
+                      room.y() + max(0, room.height() - self.height()) // 2)
 
     def _build(self) -> None:
         def column(widget, side: int = 20) -> QtWidgets.QHBoxLayout:
@@ -526,7 +529,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         ll.addWidget(self.subtitle)
         ll.addSpacing(16)
         self.wave = Waveform()
-        self.wave.seek.connect(self.player.seek)
+        self.wave.seek.connect(self._seek)
         ll.addWidget(self.wave)
         ll.addSpacing(6)
         self.lane = MomentLane()
@@ -830,13 +833,27 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             for w in top.findChildren(QtWidgets.QWidget):
                 w.update()                            # hand-drawn parts read the new colours
 
+    def _system_changed(self) -> None:
+        """The computer went from light to dark or back."""
+        if theme_name():
+            return
+        self._apply_theme()
+        for dialog in self.findChildren(QtWidgets.QDialog):
+            if isinstance(dialog, (AboutDialog, LibraryDialog)):       # the settings see to themselves
+                self._dress_dialog(dialog)
+
+    @staticmethod
+    def _dress_dialog(dialog: QtWidgets.QDialog) -> None:
+        dialog.setStyleSheet(current_style())
+        title_bar_dark(dialog, not C["light"])
+
     def _label_theme_button(self) -> None:
         light = self._is_light()
         self.theme_btn.set_state("moon" if light else "sun", "Dark mode" if light else "Light mode")
 
     def _settings(self) -> None:
-        SettingsDialog(self if self.isVisible() else None, lambda: self.theme, self._apply_theme, self._keep_theme,
-                       self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None).exec()
+        run(SettingsDialog(self if self.isVisible() else None, lambda: self.theme, self._apply_theme, self._keep_theme,
+                           self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None))
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -927,9 +944,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     def _choose_song(self) -> None:
         dlg = LibraryDialog(self)
-        dlg.setStyleSheet(current_style())
-        title_bar_dark(dlg, not C["light"])
-        if dlg.exec() and dlg.chosen:
+        self._dress_dialog(dlg)
+        if run(dlg) and dlg.chosen:
             self._open(dlg.chosen)
 
     def _choose_folder(self) -> None:
@@ -978,11 +994,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     # One song is decoded at a time. _target is the song wanted now: clicking another one while
     # the first still loads just changes the target, and whatever finishes first is checked
     # against it. A finished song nobody waits for is kept if it is the next one.
-    def _play_at(self, index: int, skip: int = 0) -> None:
+    def _play_at(self, index: int, skip: int = 0, start: bool = True) -> None:
         """Open and play a song. If it can't be read: 0 says so, 1 goes on to the one after it,
         -1 to the one before."""
         if not 0 <= index < len(self._queue):
             return
+        self._start_when_ready = start
         self._index = index
         path = self._queue[index]
         self._interrupted = self._interrupted or self.player.is_playing
@@ -1109,7 +1126,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         before = self._neighbour(-1)
         late = self._target is None and self.player.position_seconds / self.params.speed > 3
         if self._audio is not None and (late or before is None):
-            self.player.seek(0)
+            self._seek(0)
         elif before is not None:
             self._step_to(before, -1)
 
@@ -1171,7 +1188,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.empty_error.hide()
         self._set_song_state("loaded")
         self._sync_queue()
-        self._start_playing()
+        if self._start_when_ready:
+            self._start_playing()
+        else:
+            self._notify("")
         self._tick()
         self.media_keys.start()
         self._prefetch_next()
@@ -1195,7 +1215,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._skipped += 1
         other = self._neighbour(skip) if skip else None
         if other is not None and self._skipped < len(self._queue):
-            self._play_at(other, skip)                      # unreadable file in an album: skip it
+            self._play_at(other, skip, self._start_when_ready)       # unreadable file in an album: skip it
             return
         self._skipped = 0
         # Back to the song that was open, if it is part of this album.
@@ -1208,7 +1228,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self.empty_error.setText(text)
             self.empty_error.show()
         elif skip:                                          # nobody clicked this song: no pop-up
-            if interrupted and self._index >= 0:
+            if interrupted and self._start_when_ready and self._index >= 0:
                 self._start_playing()                       # Next led nowhere: the music goes on
             self._notify(text)
         else:
@@ -1335,20 +1355,33 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     # --- transport -------------------------------------------------------------------------
     def _toggle_play(self) -> None:
-        if self._audio is not None and self._target is None:
+        if self._target is not None:                         # still being opened: play it then, or not
+            self._start_when_ready = not self._start_when_ready
+        elif self._audio is not None:
             self._device_notice(self.player.toggle())
-            self._tick()
+        self._tick()
 
     def _nudge(self, seconds: float) -> None:
         if self._audio is None:
             return
         total = self.player.source_seconds
         src = self.player.position_seconds + seconds * self.params.speed
-        self.player.seek(src / total if total else 0)
+        self._seek(src / total if total else 0)
+
+    def _seek(self, fraction: float) -> None:
+        self.player.seek(fraction)
+        self._tick()                                         # show it now, not at the next look
+
+    def _stop(self) -> None:
+        self._start_when_ready = False
+        self.player.pause()
+        self._tick()
 
     def _tick(self) -> None:
         if self._audio is None:
+            self._ticker.setInterval(250)
             return
+        self.player.rest()
         if self._target is None:
             if self.player.ended:
                 self.player.ended = False                    # decide once what comes next
@@ -1358,6 +1391,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
                 self._device_notice(False)
         playing, fraction = self.player.is_playing, self.player.fraction
         self._ticker.setInterval(self._next_look(playing))
+        playing = playing or (self._target is not None and self._start_when_ready)     # about to
         self._sync_remotes(playing, fraction)
         if not self.isVisible() or self.isMinimized():
             return
@@ -1461,9 +1495,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     def _about(self) -> None:
         dlg = AboutDialog(self if self.isVisible() else None)
-        dlg.setStyleSheet(current_style())
-        title_bar_dark(dlg, not C["light"])
-        dlg.exec()
+        self._dress_dialog(dlg)
+        run(dlg)
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
         """Plain keys, once the control that has focus had no use for them."""
@@ -1634,7 +1667,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(finish)
             title_bar_dark(box, not C["light"])
-            box.exec()
+            run(box)
             if box.clickedButton() is finish and self.saving():
                 self._quit_after_save = True
                 self.player.pause()

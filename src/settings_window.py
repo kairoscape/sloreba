@@ -16,7 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import settings, themes
 from .frame import title_bar_dark
 from .themes import Theme
-from .widgets import C, Emblem, FlowLayout, Toggle, current_style, plain, set_role, tip
+from .widgets import C, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
 
 HAND = QtCore.Qt.CursorShape.PointingHandCursor
 
@@ -77,21 +77,37 @@ class Swatch(QtWidgets.QAbstractButton):
     def leaveEvent(self, event) -> None:  # noqa: N802
         self.update()
 
-    def keyPressEvent(self, e) -> None:  # noqa: N802
-        if e.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
-            self.click()
-        else:
-            super().keyPressEvent(e)
-
 
 class Dialog(QtWidgets.QDialog):
     """A dialog in the app's colours, that changes with them."""
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent)
+        # The window hears this first, so the app's colours are the new ones by then.
+        QtGui.QGuiApplication.styleHints().colorSchemeChanged.connect(self._system_changed)
+
+    def _system_changed(self) -> None:
+        """The computer went from light to dark or back."""
+        if not settings.theme_name():
+            self.recolor()
+
+    def recolor(self) -> None:
+        self.dress()
 
     def dress(self) -> None:
         self.setStyleSheet(current_style())
         title_bar_dark(self, not C["light"])
         for w in self.findChildren(QtWidgets.QWidget):
             w.update()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        """Enter presses the button that has the focus. Qt would press the main one instead."""
+        focus = self.focusWidget()
+        if e.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter) and isinstance(focus, QtWidgets.QAbstractButton):
+            if not e.isAutoRepeat():
+                focus.click()
+            return
+        super().keyPressEvent(e)
 
 
 class SettingsDialog(Dialog):
@@ -127,7 +143,8 @@ class SettingsDialog(Dialog):
         lay.addWidget(self.wrong)
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(18)
-        row.addWidget(button("Make your own", "link", self._make))
+        self.make_btn = button("Make your own", "link", self._make)
+        row.addWidget(self.make_btn)
         self.edit_btn = button("Edit", "link", self._edit)
         self.delete_btn = button("Delete", "link", self._delete)
         row.addWidget(self.edit_btn)
@@ -169,21 +186,42 @@ class SettingsDialog(Dialog):
         done.clicked.connect(self.accept)
         last.addWidget(done)
         lay.addLayout(last)
+        self.swatches: list[Swatch] = []
         self.fill()
         self.dress()
+        done.setFocus()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        QtCore.QTimer.singleShot(0, self, self._show_current)
+
+    def _show_current(self) -> None:
+        for s in self.swatches:
+            if s.isChecked():
+                self._scroll.ensureWidgetVisible(s, 0, 16)
 
     # --- the themes --------------------------------------------------------------------------
     def fill(self) -> None:
         """Every theme there is now. Your own come after the included ones."""
+        focused = next((s.theme.id for s in self.swatches if s is self.focusWidget()), None)
         while self._grid.count():
             self._grid.takeAt(0).widget().deleteLater()
-        mine, wrong = themes.own()
+        self._seen = mine, wrong = themes.own()
         now = self._current()
+        fresh = next((t for t in mine if t.id == now.id), now)
+        if fresh != now:                                     # its file was changed by hand: wear that
+            self._keep(fresh)
+            self.dress()
+            now = fresh
         self.swatches = [Swatch(t, C["light"]) for t in (*themes.included(), *mine)]
         for i, s in enumerate(self.swatches):
             s.setChecked(s.theme.id == now.id)
             s.clicked.connect(lambda _checked=False, t=s.theme: self._pick(t))
             self._grid.addWidget(s, i // 4, i % 4)
+            self.setTabOrder(self.swatches[i - 1] if i else self._scroll, s)
+            if s.theme.id == focused:
+                s.show()                                     # what isn't shown yet can't take it
+                s.setFocus()
         self._grid.setColumnStretch(4, 1)
         rows = -(-len(self.swatches) // 4)
         self._holder.setMinimumHeight(rows * 100)
@@ -215,7 +253,11 @@ class SettingsDialog(Dialog):
 
     def _change(self, editor: ThemeEditor) -> None:
         before = self._current()
-        self._pick(editor.saved if editor.exec() and editor.saved is not None else before)
+        self._pick(editor.saved if run(editor) and editor.saved is not None else before)
+
+    def recolor(self) -> None:
+        self.dress()
+        self.fill()
 
     def _delete(self) -> None:
         theme = self._current()
@@ -225,13 +267,13 @@ class SettingsDialog(Dialog):
         box.setText(f"Delete the theme “{theme.name}”?")
         yes = box.addButton("Delete", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
         title_bar_dark(box, not C["light"])
-        box.exec()
+        run(box)
         if box.clickedButton() is not yes:
             return
         if QtCore.QFile.moveToTrash(str(theme.path)) or not theme.path.exists():
             self._pick(themes.find(themes.DEFAULT))
         else:
-            self.wrong.setText(f"{theme.path.name} couldn't be deleted. Remove it in the themes folder.")
+            self.wrong.setText(f"{themes.short(theme.path.name)} couldn't be deleted. Remove it in the themes folder.")
             self.wrong.show()
 
     def _open_folder(self) -> None:
@@ -245,15 +287,15 @@ class SettingsDialog(Dialog):
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow() and self.isVisible():
-            known = {s.theme.id: s.theme.colors for s in self.swatches if s.theme.path}
-            if known != {t.id: t.colors for t in themes.own()[0]}:   # back from the themes folder
+            if themes.own() != self._seen:                   # back from the themes folder
                 self.fill()
 
 
 class ColorButton(QtWidgets.QAbstractButton):
     """A round spot of colour. Click it to choose another."""
 
-    picked = QtCore.Signal(str)
+    picked = QtCore.Signal(str)              # while choosing, so the app can follow along
+    settled = QtCore.Signal(bool)            # False: the choice was cancelled
 
     def __init__(self, name: str) -> None:
         super().__init__()
@@ -273,8 +315,10 @@ class ColorButton(QtWidgets.QAbstractButton):
         chosen.currentColorChanged.connect(lambda c: self._take(c.name()))      # the app follows along
         title_bar_dark(chosen, not C["light"])
         before = self.color
-        if not chosen.exec():
-            self._take(before)
+        ok = bool(run(chosen))
+        if not ok:
+            self.set_color(before)
+        self.settled.emit(ok)
 
     def _take(self, color: str) -> None:
         self.set_color(color.upper())
@@ -300,13 +344,15 @@ class ThemeEditor(Dialog):
         self._path = None if new else start.path
         self._wear = wear
         c = start.colors
-        self.colors = {"accent": c["accent"], "accent2": c.get("accent2", c["accent"]),
-                       "background": c.get("background", start.palette(False)["canvas_top"])}
-        # Fine-tuning someone wrote in their file stays, except where these three now decide.
-        self._rest = {} if new else {k: v for k, v in c.items() if k not in self.colors}
-        for mode in ("dark", "light"):
-            if mode in self._rest:
-                self._rest[mode] = {k: v for k, v in self._rest[mode].items() if k not in self.colors}
+        colors = {"accent": c["accent"], "accent2": c.get("accent2", c["accent"]),
+                  "background": c.get("background", start.palette(False)["canvas_top"])}
+        # Someone may have set more in their file by hand, for dark or light alone too. That stays, but
+        # a colour picked here goes for both.
+        self._start = colors if new else c
+        if not new:
+            colors |= {k: v for k, v in c.get("light" if C["light"] else "dark", {}).items() if k in colors}
+        self._picked: dict[str, str] = {}
+        self._settled: dict[str, str] = {}
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 20)
@@ -321,8 +367,9 @@ class ThemeEditor(Dialog):
         for key, text in self.PARTS:
             part = QtWidgets.QVBoxLayout()
             spot = self.spots[key] = ColorButton(text)
-            spot.set_color(self.colors[key])
+            spot.set_color(colors[key])
             spot.picked.connect(lambda color, k=key: self._set(k, color))
+            spot.settled.connect(self._settle)
             part.addWidget(spot, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
             part.addWidget(set_role(QtWidgets.QLabel(text), "role", "muted"), 0, QtCore.Qt.AlignmentFlag.AlignCenter)
             row.addLayout(part, 1)
@@ -344,10 +391,24 @@ class ThemeEditor(Dialog):
         self._show()
 
     def _all(self) -> dict:
-        return self.colors | self._rest
+        out = self._start | self._picked
+        for mode in ("dark", "light"):
+            if mode in out:
+                out[mode] = {k: v for k, v in out[mode].items() if k not in self._picked}
+        return {k: v for k, v in out.items() if v}
 
     def _set(self, key: str, color: str) -> None:
-        self.colors[key] = color
+        self._picked[key] = color
+        self._show()
+
+    def _settle(self, ok: bool) -> None:
+        if ok:
+            self._settled = dict(self._picked)
+        else:
+            self._picked = dict(self._settled)
+            self._show()
+
+    def recolor(self) -> None:
         self._show()
 
     def _show(self) -> None:

@@ -220,7 +220,7 @@ def read(path: Path, id: str, own: bool) -> Theme:
         raise ThemeError("It can't be opened.") from None
     except UnicodeDecodeError:
         raise ThemeError("It isn't a text file.") from None
-    return Theme(id, name or path.stem, colors, path if own else None)
+    return Theme(id, name or path.stem[:40], colors, path if own else None)
 
 
 @lru_cache(maxsize=1)
@@ -246,8 +246,13 @@ def own() -> tuple[list[Theme], list[str]]:
         try:
             themes.append(read(path, OWN + path.stem, True))
         except ThemeError as exc:
-            wrong.append(f"{path.name}: {exc}")
+            wrong.append(f"{short(path.name)}: {exc}")
     return themes, wrong
+
+
+def short(name: str) -> str:
+    """A file's name, never so long that it widens a window."""
+    return name if len(name) <= 40 else name[:39] + "…"
 
 
 def find(id: str) -> Theme:
@@ -263,9 +268,23 @@ def find(id: str) -> Theme:
 
 
 def save(name: str, colors: dict, path: Path | None = None) -> Theme:
-    """Write one of your own themes: a new file, or over the one it was opened from."""
+    """Write one of your own themes: a new file, or over the one it was opened from. Whatever else is
+    in that file, such as who made it, stays."""
     name = " ".join(name.split())[:40] or "My theme"
-    text = json.dumps({"name": name, **colors}, indent=2, ensure_ascii=False) + "\n"
+    data = {"name": name, **colors}
+    if path is not None:
+        try:
+            old = json.loads(path.read_text("utf-8-sig"))
+        except (OSError, ValueError, RecursionError):
+            old = {}                                         # gone or broken since: write it anew
+        if isinstance(old, dict):
+            for mode in ("dark", "light"):
+                group = old.get(mode)
+                more = {k: v for k, v in group.items() if k not in KEYS} if isinstance(group, dict) else {}
+                if more:
+                    data[mode] = data.get(mode, {}) | more
+            data |= {k: v for k, v in old.items() if k not in (*KEYS, "name", "dark", "light")}
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     parse(text)
     if path is None:
         folder = own_folder()
