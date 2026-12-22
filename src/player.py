@@ -65,6 +65,7 @@ class Player:
 
         self._params = Params()
         self._pending_seek: float | None = None   # source frame
+        self._jumps = 0                            # blocks from before the last jump don't count
         self._playing = False
         self._gain = 0.0                           # callback-side ramp
         self._position = 0.0                       # source frame being heard
@@ -129,6 +130,7 @@ class Player:
                 return
             target = float(np.clip(fraction, 0, 1)) * self._audio.shape[1]
             self.ended = False
+            self._jumps += 1
             if self._playing:
                 self._pending_seek = target
             else:                                   # silent: just jump
@@ -182,7 +184,7 @@ class Player:
                 reader, fx, p = self._reader, self._fx, self._params
                 seek, self._pending_seek = self._pending_seek, None
                 audio, sr = self._audio, self._sr
-                started = reader
+                started, jumps = reader, self._jumps
 
             fx.params = p
             if seek is None and topology(p) != reader.topology:
@@ -205,7 +207,7 @@ class Player:
             with self._cond:
                 if self._reader is started:         # UI didn't load/jump meanwhile
                     self._reader = reader
-                    self._queue.append((out, pos, reader.done))
+                    self._queue.append((out, pos, reader.done, jumps))
 
     # --- sound card ------------------------------------------------------------------------
     def check_output(self) -> bool:
@@ -262,7 +264,7 @@ class Player:
             outdata.fill(0.0)
             return
         try:
-            block, pos, done = self._queue.popleft()
+            block, pos, done, jumps = self._queue.popleft()
         except IndexError:
             outdata.fill(0.0)
             self.underruns += 1
@@ -277,6 +279,8 @@ class Player:
             outdata[:] = block.T
         else:
             outdata[:] = block.T * target
+        if jumps != self._jumps:
+            return                                  # the tail of what played before a jump
         self._position = pos
         if done:
             self._playing = False
