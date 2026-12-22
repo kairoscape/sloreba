@@ -14,6 +14,7 @@ from .app import SLUG
 
 
 QUIT = "\0quit"                             # never a file name
+ODD_FOR = 1.5                               # seconds before a lock without an owner counts as damaged
 
 
 class NoAnswer(Exception):
@@ -34,21 +35,28 @@ def become_the_app(path: str, patience: float = 10.0) -> Listener | None:
     A lock decides who is first: opening five songs at once starts five copies at the same moment."""
     lock = _lock()
     until = time.monotonic() + patience
-    unowned = 0
+    odd_since = None
     while True:
         if lock.tryLock(0):
             return Listener(lock)
-        if lock.error() != QtCore.QLockFile.LockError.LockFailedError:
-            return Listener(None)            # can't lock here at all: better two copies than none
+        owned = _owned(lock)
         if hand_over(path):
             return None
-        # A lock that names nobody is damaged (a power cut), unless its owner is just writing it.
-        unowned = unowned + 1 if not _owner(lock) else 0
-        if unowned > 5:
-            lock.removeStaleLockFile()
-            return Listener(lock if lock.tryLock(0) else None)
-        if time.monotonic() > until:
-            raise NoAnswer
+        now = time.monotonic()
+        # Nobody has it, yet it can't be had: the file is damaged (a power cut), or there is no
+        # place for it. While several copies start at once, Windows says so too, for a moment.
+        odd_since = None if owned else odd_since or now
+        if odd_since and now - odd_since > ODD_FOR:
+            print(f"lock: {lock.error().name}, no owner", file=sys.stderr)
+            lock.removeStaleLockFile()       # refuses if a running copy holds it after all
+            if lock.tryLock(0):
+                return Listener(lock)
+            if lock.error() != QtCore.QLockFile.LockError.LockFailedError:
+                return Listener(None)        # can't lock here at all: better two copies than none
+        if now > until:
+            if owned:
+                raise NoAnswer
+            return Listener(None)
         time.sleep(0.1)                      # it is just starting up, or just closing
 
 
@@ -57,6 +65,11 @@ def _lock() -> QtCore.QLockFile:
     lock = QtCore.QLockFile(os.path.join(place, _name() + ".lock"))
     lock.setStaleLockTime(0)                 # never by age; a crashed owner is still noticed
     return lock
+
+
+def _owned(lock: QtCore.QLockFile) -> bool:
+    """After a failed try: does the lock name a process?"""
+    return lock.error() == QtCore.QLockFile.LockError.LockFailedError and _owner(lock) != 0
 
 
 def _owner(lock: QtCore.QLockFile) -> int:
@@ -69,11 +82,14 @@ def ask_to_quit(patience: float = 20.0) -> bool:
     False if it is saving a song or doesn't react."""
     lock = _lock()
     until = time.monotonic() + patience
-    asked, owner = False, 0
+    asked, owner, odd_since = False, 0, None
     while not lock.tryLock(0):
-        if lock.error() != QtCore.QLockFile.LockError.LockFailedError or not (_owner(lock) or owner):
-            return True                      # nobody there
-        owner = _owner(lock) or owner
+        if _owned(lock):
+            owner, odd_since = _owner(lock) or owner, None
+        else:
+            odd_since = odd_since or time.monotonic()
+            if time.monotonic() - odd_since > ODD_FOR:
+                break                        # nobody there
         if not asked:
             answer = _send(QUIT)
             if answer.startswith(b"busy"):
@@ -82,7 +98,7 @@ def ask_to_quit(patience: float = 20.0) -> bool:
         if time.monotonic() > until:
             return False
         time.sleep(0.1)
-    lock.unlock()
+    lock.unlock()                            # does nothing if it isn't ours
     while owner and _alive(owner):           # its files are in use until the very end
         if time.monotonic() > until:
             return False

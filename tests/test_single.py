@@ -76,7 +76,7 @@ class SingleTest(unittest.TestCase):
         return p
 
     def test_quit_for_the_installers(self):
-        self.assertTrue(single.ask_to_quit(1))                   # nobody there
+        self.assertTrue(single.ask_to_quit(5))                   # nobody there
         p = self.running("idle")
         self.assertTrue(single.ask_to_quit(20))
         p.wait(5)
@@ -90,7 +90,7 @@ class SingleTest(unittest.TestCase):
         path = Path(single._lock().fileName())
         for body in (b"", bytes(40)):
             path.write_bytes(body)
-            self.assertTrue(single.ask_to_quit(1))
+            self.assertTrue(single.ask_to_quit(5))
             start = time.monotonic()
             listener = single.become_the_app("")
             self.assertIsNotNone(listener)
@@ -102,7 +102,7 @@ class SingleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             lock = QtCore.QLockFile(os.path.join(d, "missing", "x.lock"))
             with mock.patch.object(single, "_lock", lambda: lock):
-                self.assertTrue(single.ask_to_quit(1))
+                self.assertTrue(single.ask_to_quit(5))
                 listener = single.become_the_app("")
                 self.assertIsNotNone(listener)
                 listener.close()
@@ -121,7 +121,20 @@ class SingleTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"sounddevice": None}):
             self.assertNotEqual(main._sound_library(), "ok")
 
+    def test_a_passing_oddity_starts_no_second_copy(self):
+        """Windows can give another error, or no owner, for a moment while copies compete."""
+        self.running("idle")
+        real, answers = single._owned, iter([False] * 4)
+        with mock.patch.object(single, "_owned", lambda lock: next(answers, None) is None and real(lock)), \
+                mock.patch.object(single, "hand_over", side_effect=[False] * 6 + [True]):
+            self.assertIsNone(single.become_the_app("song"))
+
     def test_four_at_once(self):
+        for _ in range(3):
+            with self.subTest():
+                self.four_at_once()
+
+    def four_at_once(self):
         root = Path(__file__).resolve().parent.parent
         copies = [subprocess.Popen([sys.executable, "-c", COPY, self.slug, f"song{i}"], cwd=root, text=True,
                                    env={**os.environ, "PYTHONPATH": str(root)}, stdout=subprocess.PIPE)
