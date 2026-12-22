@@ -64,6 +64,13 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(pump(lambda: w.player.position_seconds > at + 0.3))
         self.assertTrue(pump(lambda: settings.get("play/volume") == 0.0))
 
+    def test_the_fade_time_can_be_read(self):
+        w = self.open(self.album(seconds=40)[0])
+        w._add_moment("underwater")
+        pump(seconds=0.1)
+        edit = w.ed_fade.lineEdit()
+        self.assertGreater(edit.width(), edit.fontMetrics().horizontalAdvance(edit.text()))
+
     # --- choosing songs ----------------------------------------------------------------------
     def slow_loading(self, seconds=0.25):
         def slow(path):

@@ -136,7 +136,8 @@ class GlassWindow:
     buttons: WindowButtons | None = None
     strip = STRIP
     _grips: tuple = ()
-    _wash: tuple | None = None
+    _wash: tuple | None = None               # (what for, tint and light)
+    _ground: tuple | None = None             # (what for, the finished background)
 
     def set_up_glass(self, resizable: bool = True) -> None:
         self._follow = QtCore.QTimer(self, singleShot=True, interval=30)     # not on every step of a move
@@ -180,26 +181,35 @@ class GlassWindow:
             self._follow.start()
 
     def paint_glass(self, event) -> None:
-        """The blurred desktop, where the window stands on it, under a tint and a soft light. Those
-        two are drawn once per size and then only copied."""
-        dpr = self.devicePixelRatioF()
-        behind = desktop.image(C["name"].endswith("light"))
-        key = (self.size(), dpr, behind is not None, C["name"])
-        if self._wash is None or self._wash[0] != key:
-            self._wash = (key, wash(self.size(), dpr, behind is not None))
+        """The blurred desktop, where the window stands on it, under a tint and a soft light. Made once
+        for a place and size, then only copied: it costs next to nothing while a song plays."""
+        dpr, screen = self.devicePixelRatioF(), self.screen().geometry()
+        behind = desktop.image(C["light"]) if _native() else None
+        at = self.mapToGlobal(QtCore.QPoint(0, 0)) if behind is not None else QtCore.QPoint()
+        look = (self.size(), dpr, behind is not None, C["key"])
+        key = (*look, at, screen, behind.cacheKey() if behind is not None else 0)
+        if self._wash is None or self._wash[0] != look:
+            self._wash = (look, wash(self.size(), dpr, behind is not None))
+        if self._ground is None or self._ground[0] != key:
+            ground = self._wash[1]
+            if behind is not None:
+                ground = QtGui.QPixmap(self._wash[1].size())
+                g = QtGui.QPainter(ground)
+                g.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+                g.drawImage(QtCore.QRectF(ground.rect()), behind,
+                            desktop.part(QtCore.QRectF(at, QtCore.QSizeF(self.size())), screen))
+                g.drawPixmap(0, 0, self._wash[1])
+                g.end()
+            self._ground = (key, ground)
         p = QtGui.QPainter(self)
         if not _native() and not self.isMaximized():            # no system frame: our own corners
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            p.setBrush(QtGui.QBrush(self._wash[1]))
+            p.setBrush(QtGui.QBrush(self._ground[1]))
             p.setPen(QtGui.QPen(QtGui.QColor(C["edge"]), 1))
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
             return
         area = QtCore.QRectF(event.rect())
-        if behind is not None:
-            on_screen = area.translated(QtCore.QPointF(self.mapToGlobal(QtCore.QPoint(0, 0))))
-            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawImage(area, behind, desktop.part(on_screen, self.screen().geometry()))
-        p.drawPixmap(area, self._wash[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+        p.drawPixmap(area, self._ground[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
 
     def place_grips(self) -> None:
         for g in self._grips:
@@ -334,6 +344,6 @@ def wash(size: QtCore.QSize, dpr: float, glass: bool) -> QtGui.QPixmap:
             color.setAlphaF(strength * (1 - at) ** 2)
             light.setColorAt(at, color)
         p.fillRect(image.rect(), light)
-    p.fillRect(image.rect(), QtGui.QBrush(_grain(C["name"].endswith("light"))))
+    p.fillRect(image.rect(), QtGui.QBrush(_grain(C["light"])))
     p.end()
     return QtGui.QPixmap.fromImage(image)

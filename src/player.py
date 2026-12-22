@@ -63,6 +63,25 @@ def _refresh_devices() -> None:
             print(f"sound: {exc}", file=sys.stderr)
 
 
+def _go_first() -> None:
+    """The computer gives this thread its turn before ordinary work, so the song has no gaps while other
+    programs keep it busy. It needs little time, so nothing else gets slower."""
+    if sys.platform == "win32":
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentThread.restype = ctypes.c_void_p
+        k32.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        k32.SetThreadPriority(k32.GetCurrentThread(), 2)             # THREAD_PRIORITY_HIGHEST
+    else:
+        import os
+
+        try:                                                         # on Linux a thread has its own
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), -10)
+        except OSError:
+            pass                                                     # not allowed for this user
+
+
 class Player:
     def __init__(self) -> None:
         self._cond = threading.Condition()
@@ -191,10 +210,11 @@ class Player:
         )
 
     def _produce(self) -> None:
+        _go_first()
         while True:
             with self._cond:
                 while self._running and not self._wanted():
-                    self._cond.wait(0.02)
+                    self._cond.wait(0.02 if self._playing else 0.5)     # paused: play() wakes it
                 if not self._running:
                     return
                 reader, fx, p = self._reader, self._fx, self._params

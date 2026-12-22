@@ -1,0 +1,32 @@
+{
+  "name": "Iris",
+  "accent": "#A794FF",
+  "accent2": "#7B8CFF",
+  "background": "#090A12",
+  "dark": {
+    "background2": "#10121F",
+    "side": "#121422",
+    "card": "#1D2036",
+    "card2": "#151728",
+    "panel": "#151728",
+    "glow": "#7C6BFF",
+    "glow2": "#3B82F6",
+    "text": "#F3F4FA",
+    "muted": "#A6ABC4",
+    "accent_text": "#0B0C16",
+    "play": "#F3F4FA",
+    "error": "#FF9CA6"
+  },
+  "light": {
+    "accent": "#5B46E8",
+    "accent2": "#7C5CFF",
+    "background": "#F4F5FA",
+    "background2": "#E6E8F3",
+    "card2": "#FAFBFD",
+    "glow": "#6D5CE7",
+    "glow2": "#60A5FA",
+    "text": "#121426",
+    "muted": "#525775",
+    "play": "#121426"
+  }
+}

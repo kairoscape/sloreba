@@ -1,0 +1,34 @@
+{
+  "name": "Amber",
+  "accent": "#F2A65A",
+  "accent2": "#E07A5F",
+  "background": "#0D0B0A",
+  "dark": {
+    "background2": "#181310",
+    "side": "#161210",
+    "card": "#241D19",
+    "card2": "#1B1613",
+    "panel": "#191512",
+    "glow": "#E89B54",
+    "glow2": "#9A5B6E",
+    "text": "#FAF6F0",
+    "muted": "#BBAFA3",
+    "accent_text": "#140E09",
+    "play": "#FAF6F0",
+    "error": "#FF9C8C"
+  },
+  "light": {
+    "accent": "#A44A07",
+    "accent2": "#C25E3E",
+    "background": "#F8F4EE",
+    "background2": "#ECE4DA",
+    "side": "#FFFCF8",
+    "card": "#FFFDFA",
+    "card2": "#FFFDFA",
+    "panel": "#FFFCF8",
+    "glow": "#D97736",
+    "text": "#1C1612",
+    "muted": "#5C5046",
+    "play": "#261C15"
+  }
+}

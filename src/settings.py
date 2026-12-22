@@ -25,6 +25,11 @@ _KEY_LAST_FOLDER = "play/last_folder"
 _KEY_THEME = "look/theme"
 
 
+def folder() -> Path:
+    """Where the settings are, and people's own themes beside them."""
+    return Path(_store().fileName()).parent
+
+
 def _store(name: str = NAME) -> QSettings:
     return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, MAKER, name)
 
@@ -44,6 +49,7 @@ _SIMPLE = {
     "play/volume": 1.0,
     "play/shuffle": False,
     "play/repeat": "off",               # "off", "all" or "one"
+    "look/colours": "ice",              # a theme (see themes.py); light or dark is look/theme
     "window/close_to_tray": True,
     "window/tray_explained": False,
     "window/size": "",                  # "900x800"

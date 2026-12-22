@@ -121,7 +121,7 @@ class MiniPlayer(GlassWindow, QtWidgets.QWidget):
     # --- place on screen ---------------------------------------------------------------------
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        self.dress(C["name"].endswith("dark"))
+        self.dress(not C["light"])
         self.setFocus()
         if not self._placed:
             self._placed = True

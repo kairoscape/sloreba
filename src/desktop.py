@@ -13,6 +13,8 @@ import sys
 import numpy as np
 from PySide6 import QtCore, QtGui
 
+from .themes import through
+
 WIDTH, HEIGHT = 240, 135                 # plenty: nothing sharp is left
 BLUR = 9
 
@@ -56,10 +58,7 @@ def behind_glass(a: np.ndarray, light: bool) -> QtGui.QImage:
     """Rich colours, but never so bright (or, in light mode, so dark) that text on top gets hard to read."""
     grey = a.mean(axis=2, keepdims=True)
     a = np.clip(grey + (a - grey) * 1.5, 0, 1)
-    if light:                                                # the strongest parts give way the most
-        a = 1 - 0.42 * (1 - a) / (1 + 0.35 * (1 - a))
-    else:
-        a = 0.62 * a / (1 + 0.38 * a)
+    a = through(a, light)
     # Its edges go on for half a screen all round, for a window that hangs over the side.
     a = np.pad(a, ((HEIGHT // 2,) * 2, (WIDTH // 2,) * 2, (0, 0)), mode="edge")
     pixels = np.dstack([(a * 255).round().astype(np.uint8), np.full(a.shape[:2], 255, np.uint8)])

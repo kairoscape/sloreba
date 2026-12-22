@@ -12,6 +12,7 @@ SCREEN CONTRACT
   only appears while one is selected. "More" — pitch, keep-original-pitch, whole-song
   Underwater / Telephone / 8D. The song list.
 - OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
+- QUIET, along the top: open a folder, light or dark, and the settings (themes).
 - QUIET, beside play: shuffle, repeat, volume, and the floating player. The same controls are in
   the tray and on the keyboard's media keys.
 - PRIMARY ACTION: "Save song" (the only filled button once a song is loaded), always in reach at the
@@ -32,7 +33,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import settings
+from . import settings, themes
 from .about import AboutDialog
 from .app import NAME
 from .audio_io import (
@@ -48,6 +49,8 @@ from .settings import (
     last_folder, last_sound, save_dir, set_last_folder, set_last_sound, set_save_dir, set_theme_name,
     theme_name,
 )
+from .settings_window import SettingsDialog
+from .themes import Theme
 from .tray import Tray
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
@@ -120,7 +123,7 @@ def say(parent, title: str, text: str, icon=QtWidgets.QMessageBox.Icon.Warning) 
     box = QtWidgets.QMessageBox(icon, title, "", QtWidgets.QMessageBox.StandardButton.Ok, parent)
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setText(text)
-    title_bar_dark(box, C["name"].endswith("dark"))
+    title_bar_dark(box, not C["light"])
     box.exec()
 
 
@@ -330,7 +333,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def __init__(self, open_path: str | None = None) -> None:
         super().__init__()
         self.setWindowTitle("Sloreba")
-        self.setStyleSheet(set_theme(self._effective_theme()))
+        self.theme = themes.find(settings.get("look/colours"))
+        self.setStyleSheet(set_theme(self.theme, self._is_light()))
         self.setAcceptDrops(True)
         self.set_up_glass()
         self.setMinimumWidth(600)
@@ -393,7 +397,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.media_keys = MediaKeys({"play_pause": self._toggle_play, "next": self._next,
                                      "previous": self._previous, "stop": self.player.pause})
         QtGui.QGuiApplication.styleHints().colorSchemeChanged.connect(
-            lambda _: None if theme_name() else self._apply_theme(self._effective_theme()))
+            lambda _: None if theme_name() else self._apply_theme())
         clean_leftovers(save_dir())
 
         self._ticker = QtCore.QTimer(self)
@@ -408,6 +412,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             ("Ctrl+S", self._save),
             ("Ctrl+M", self._show_mini),
             ("Ctrl+Q", self.quit),
+            ("Ctrl+,", self._settings),
             ("F1", self._about),
         ):
             QtGui.QShortcut(QtGui.QKeySequence(keys), self, fn)
@@ -425,10 +430,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.resize(max(w, 600), max(h, 400))
 
     def _build(self) -> None:
-        def column(widget) -> QtWidgets.QHBoxLayout:
+        def column(widget, side: int = 20) -> QtWidgets.QHBoxLayout:
             """In the middle, and never wider than COLUMN."""
             row = QtWidgets.QHBoxLayout()
-            row.setContentsMargins(28, 0, 28, 0)
+            row.setContentsMargins(side, 0, side, 0)
             row.addStretch(1)
             row.addWidget(widget, 1000)
             row.addStretch(1)
@@ -455,7 +460,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         scroll.viewport().setAutoFillBackground(False)
         stage.addWidget(scroll, 1)
         root = QtWidgets.QVBoxLayout(page)
-        root.setContentsMargins(0, 4, 0, 14)
+        root.setContentsMargins(8, 4, 8, 14)
         root.setSpacing(14)
         root.addStretch(1)
 
@@ -661,6 +666,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
         root.addLayout(column(self.controls))
         root.addStretch(1)
+        # When the page scrolls, the cards stay in line with the dock below them.
+        bar = scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _low, high: root.setContentsMargins(8, 4, 0 if high else 8, 14))
 
         # Save: a dock of glass at the bottom, always in reach
         self.dock = Panel(radius=20)
@@ -717,7 +725,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             dl.addWidget(b)
         self.save_stack.addWidget(done)
         self._saved_path: Path | None = None
-        stage.addLayout(column(self.dock))
+        stage.addLayout(column(self.dock, 28))
         stage.addSpacing(20)
         for b in self.findChildren(QtWidgets.QAbstractButton):       # clicking must not steal Space
             if b.focusPolicy() != QtCore.Qt.FocusPolicy.NoFocus:
@@ -760,9 +768,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.folder_btn.clicked.connect(self._choose_folder)
         self.theme_btn = IconButton("sun", "Light mode", 32)
         self.theme_btn.clicked.connect(self._toggle_theme)
-        about = IconButton("info", "About", 32)
-        about.clicked.connect(self._about)
-        for b in (self.folder_btn, self.theme_btn, about):
+        self.settings_btn = IconButton("settings", "Settings and themes (Ctrl+,)", 32)
+        self.settings_btn.clicked.connect(self._settings)
+        for b in (self.folder_btn, self.theme_btn, self.settings_btn):
             lay.addWidget(b)
         lay.addStretch(1)
         self.buttons = WindowButtons(self)
@@ -789,40 +797,50 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         elif not self.player.is_playing and self._target is None:
             self._toggle_play()
 
-    # --- light / dark ----------------------------------------------------------------------
-    def _effective_theme(self) -> str:
-        """The saved choice, or Windows' own light/dark setting until one is made."""
+    # --- themes, light / dark ----------------------------------------------------------------
+    def _is_light(self) -> bool:
+        """The saved choice, or the computer's own light/dark setting until one is made."""
         name = theme_name()
         if name in ("light", "dark"):
-            return name
-        scheme = QtGui.QGuiApplication.styleHints().colorScheme()
-        return "light" if scheme == QtCore.Qt.ColorScheme.Light else "dark"
+            return name == "light"
+        return QtGui.QGuiApplication.styleHints().colorScheme() == QtCore.Qt.ColorScheme.Light
 
     def _toggle_theme(self) -> None:
-        name = "dark" if self._effective_theme() == "light" else "light"
-        set_theme_name(name)
-        self._apply_theme(name)
+        self._set_mode("dark" if self._is_light() else "light")
 
-    def _apply_theme(self, name: str) -> None:
-        self.setStyleSheet(set_theme(name))
+    def _set_mode(self, name: str) -> None:
+        """"light", "dark", or "" for the computer's own setting."""
+        set_theme_name(name)
+        self._apply_theme()
+
+    def _keep_theme(self, theme: Theme) -> None:
+        settings.put("look/colours", theme.id)
+        self.theme = theme
+        self._apply_theme()
+
+    def _apply_theme(self, trying: Theme | None = None) -> None:
+        self.setStyleSheet(set_theme(trying or self.theme, self._is_light()))
         self.mini.setStyleSheet(current_style())
         if self.tray is not None:
             self.tray.menu.setStyleSheet(current_style())
-        self.dress(name == "dark")
-        self.mini.dress(name == "dark")
+        self.dress(not C["light"])
+        self.mini.dress(not C["light"])
         self._label_theme_button()
         for top in (self, self.mini):
             for w in top.findChildren(QtWidgets.QWidget):
                 w.update()                            # hand-drawn parts read the new colours
 
     def _label_theme_button(self) -> None:
-        if hasattr(self, "theme_btn"):
-            light = self._effective_theme() == "light"
-            self.theme_btn.set_state("moon" if light else "sun", "Dark mode" if light else "Light mode")
+        light = self._is_light()
+        self.theme_btn.set_state("moon" if light else "sun", "Dark mode" if light else "Light mode")
+
+    def _settings(self) -> None:
+        SettingsDialog(self if self.isVisible() else None, lambda: self.theme, self._apply_theme, self._keep_theme,
+                       self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None).exec()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        self.dress(self._effective_theme() == "dark")
+        self.dress(not C["light"])
 
     def _build_moment_editor(self) -> QtWidgets.QWidget:
         """Timing for the selected moment. Times shown are as heard (after slowing down)."""
@@ -874,8 +892,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.ed_fade.setSingleStep(0.1)
         self.ed_fade.setDecimals(1)
         self.ed_fade.setSuffix(" s")
-        self.ed_fade.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.ed_fade.setFixedWidth(64)
+        self.ed_fade.setFixedWidth(72)
         self.ed_fade.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.ed_fade.setToolTip("How long the effect takes to fade in and out")
         self.ed_fade.valueChanged.connect(lambda v: self._edit_moment(fade=v * self.params.speed))
@@ -911,7 +928,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _choose_song(self) -> None:
         dlg = LibraryDialog(self)
         dlg.setStyleSheet(current_style())
-        title_bar_dark(dlg, self._effective_theme() == "dark")
+        title_bar_dark(dlg, not C["light"])
         if dlg.exec() and dlg.chosen:
             self._open(dlg.chosen)
 
@@ -1160,6 +1177,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._prefetch_next()
 
     def _start_playing(self) -> None:
+        self._ticker.setInterval(33)                  # show it at once
         ok = self.player.play()
         if not ok:
             self.player.ended = False                 # don't try again on every tick
@@ -1313,7 +1331,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         m = self.params.moments[self._moment]
         lead_in = 2.0 * self.params.speed                     # 2 s heard before it starts
         self.player.seek(max(0.0, m.start - lead_in) / (self._audio.shape[1] / self._sr))
-        self.player.play()
+        self._start_playing()
 
     # --- transport -------------------------------------------------------------------------
     def _toggle_play(self) -> None:
@@ -1339,9 +1357,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             elif not self.player.check_output():
                 self._device_notice(False)
         playing, fraction = self.player.is_playing, self.player.fraction
-        # Nothing moves while paused: look less often, which matters on battery.
-        seen = (self.isVisible() and not self.isMinimized()) or self.mini.isVisible()
-        self._ticker.setInterval(33 if playing and seen else 120)
+        self._ticker.setInterval(self._next_look(playing))
         self._sync_remotes(playing, fraction)
         if not self.isVisible() or self.isMinimized():
             return
@@ -1350,6 +1366,19 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.wave.set_fraction(fraction)
         self.pos_label.setText(fmt_time(self.player.position_seconds / speed))
         self.dur_label.setText(fmt_time(self.player.source_seconds / speed))
+
+    def _next_look(self, playing: bool) -> int:
+        """Milliseconds until the next look at the player: only as often as the needle moves a pixel.
+        The processor is for the song."""
+        if not playing:
+            return 250
+        left = (self.player.source_seconds - self.player.position_seconds) / self.params.speed
+        if left < 1:                                  # the next song follows without a gap
+            return 33
+        if not self.isVisible() or self.isMinimized():
+            return 250
+        seconds = self.player.source_seconds / self.params.speed
+        return min(250, max(33, round(1000 * seconds / max(1, self.wave.width() * self.devicePixelRatioF()))))
 
     def _after_song(self) -> bool:
         """The song is over: what plays now. False: nothing, stay stopped."""
@@ -1433,7 +1462,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _about(self) -> None:
         dlg = AboutDialog(self if self.isVisible() else None)
         dlg.setStyleSheet(current_style())
-        title_bar_dark(dlg, self._effective_theme() == "dark")
+        title_bar_dark(dlg, not C["light"])
         dlg.exec()
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
@@ -1604,7 +1633,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             drop = box.addButton("Quit without saving", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
             box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(finish)
-            title_bar_dark(box, C["name"].endswith("dark"))
+            title_bar_dark(box, not C["light"])
             box.exec()
             if box.clickedButton() is finish and self.saving():
                 self._quit_after_save = True

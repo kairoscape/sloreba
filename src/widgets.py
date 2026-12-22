@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import os
 from html import escape
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
 from .app import ROOT
-from .look import LOOK, LOOKS
+from .themes import Theme
 
 # The colours in use. Painted widgets read C when they draw, so switching theme (set_theme) and
 # repainting changes everything at once.
-C: dict = dict(LOOKS[LOOK]["dark"])
+C: dict = {}
 
 
 def load_font() -> None:
@@ -22,10 +21,10 @@ def load_font() -> None:
         QtGui.QFontDatabase.addApplicationFont(str(file))
 
 
-def set_theme(name: str) -> str:
-    """Switch to "light" or "dark"; returns the stylesheet to apply."""
+def set_theme(theme: Theme, light: bool) -> str:
+    """Switch to these colours; returns the stylesheet to apply."""
     C.clear()
-    C.update(LOOKS[os.environ.get("SLOREBA_LOOK", LOOK)]["light" if name == "light" else "dark"])
+    C.update(theme.palette(light))
     return make_style(C)
 
 
@@ -77,10 +76,13 @@ QLineEdit, QDoubleSpinBox, QComboBox {{
     selection-background-color: {c['accent']}; selection-color: {c['accent_text']};
 }}
 QLineEdit:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
+/* No arrows. Asking Qt for "no buttons" instead leaves the number one pixel of room. */
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView {{ background: {c['menu']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
 QFrame#editor {{ background: {c['surface_hi']}; border-radius: 14px; }}
 QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{ padding: 5px 8px; }}
+QFrame#editor QDoubleSpinBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
 
 QMenu {{ background: {c['menu']}; border: 1px solid {c['line']}; border-radius: 12px; padding: 6px; }}
 QMenu::item {{ padding: 8px 18px; border-radius: 8px; background: transparent; }}
@@ -192,35 +194,27 @@ class Panel(QtWidgets.QFrame):
         super().__init__(parent)
         self.kind, self.radius = kind, radius
         self.lit = False                         # a file is held over the window
-        self._drawn: tuple | None = None         # (what for, picture): the waveform on top moves all the time
 
     def set_lit(self, on: bool) -> None:
         self.lit = on
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        dpr = self.devicePixelRatioF()
-        key = (self.size(), dpr, C["name"], self.lit)
-        if self._drawn is None or self._drawn[0] != key:
-            picture = QtGui.QPixmap(self.size() * dpr)
-            picture.setDevicePixelRatio(dpr)
-            picture.fill(QtCore.Qt.GlobalColor.transparent)
-            self._draw(picture)
-            self._drawn = (key, picture)
-        area = QtCore.QRectF(event.rect())
-        QtGui.QPainter(self).drawPixmap(area, self._drawn[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
-
-    def _draw(self, picture: QtGui.QPixmap) -> None:
-        p = QtGui.QPainter(picture)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p = QtGui.QPainter(self)
         r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         if self.kind == "hero":
             fill = QtGui.QLinearGradient(0, 0, 0, r.height())
             fill.setColorAt(0, QtGui.QColor(C["hero_top"]))
             fill.setColorAt(1, QtGui.QColor(C["hero_low"]))
-            p.setBrush(fill)
+            fill = QtGui.QBrush(fill)
         else:
-            p.setBrush(QtGui.QColor(C["panel"]))
+            fill = QtGui.QBrush(QtGui.QColor(C["panel"]))
+        m = self.radius
+        if self.rect().adjusted(m, 2, -m, -2).contains(event.rect()):      # the waveform's needle has moved:
+            p.fillRect(event.rect(), fill)                                 # no edges here
+            return
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setBrush(fill)
         p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 1.5) if self.lit else QtGui.QColor(C["edge"]))
         p.drawRoundedRect(r, self.radius, self.radius)
         if not self.lit:
@@ -374,7 +368,11 @@ _ICONS = {
     "sun": '<path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4'
            'M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
-    "info": '<path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 11v5.5M12 7.6v.1"/>',
+    "settings": '<path d="M10.46 5.58L10.78 2.88L13.22 2.88L13.54 5.58L15.45 6.37L17.58 4.69L19.31 6.42L17.63 8.55L18.4'
+                '2 10.46L21.12 10.78L21.12 13.22L18.42 13.54L17.63 15.45L19.31 17.58L17.58 19.31L15.45 17.63L'
+                '13.54 18.42L13.22 21.12L10.78 21.12L10.46 18.42L8.55 17.63L6.42 19.31L4.69 17.58L6.37 15.45L'
+                '5.58 13.54L2.88 13.22L2.88 10.78L5.58 10.46L6.37 8.55L4.69 6.42L6.42 4.69L8.55 6.37z"/>'
+                '<path d="M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z"/>',
     "chevron": '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
     "win_min": '<path d="M4 12h16"/>',
     "win_max": '<path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
@@ -540,8 +538,8 @@ class Slider(QtWidgets.QSlider):
             p.drawEllipse(QtCore.QPointF(x, cy), 13, 13)
         p.setBrush(QtGui.QColor(0, 0, 0, 40))                         # a hint of shadow under the knob
         p.drawEllipse(QtCore.QPointF(x, cy + 1), self.KNOB + 0.5, self.KNOB + 0.5)
-        p.setBrush(QtGui.QColor("#FFFFFF" if C["name"].endswith("light") else C["text"]))
-        p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if C["name"].endswith("light") else QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor("#FFFFFF" if C["light"] else C["text"]))
+        p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if C["light"] else QtCore.Qt.PenStyle.NoPen)
         p.drawEllipse(QtCore.QPointF(x, cy), self.KNOB - 0.5, self.KNOB - 0.5)
 
 
@@ -627,10 +625,11 @@ class Waveform(QtWidgets.QWidget):
         self._peaks = np.zeros(0)
         self._fraction = 0.0
         self._bands: list[tuple[float, float, str]] = []   # (start, end) as fractions, colour
+        self._drawn: tuple | None = None                   # (what for, bars to come, bars played)
         self.setAccessibleName("Song position")
 
     def set_bands(self, bands: list[tuple[float, float, str]]) -> None:
-        self._bands = bands
+        self._bands, self._drawn = bands, None
         self.update()
 
     def set_audio(self, audio: np.ndarray | None, buckets: int = 480) -> None:
@@ -641,51 +640,68 @@ class Waveform(QtWidgets.QWidget):
             usable = (len(mono) // buckets) * buckets
             rmsv = np.sqrt((mono[:usable].reshape(buckets, -1) ** 2).mean(axis=1))
             self._peaks = rmsv / (rmsv.max() or 1.0)
+        self._drawn = None
         self.update()
 
-    def set_fraction(self, f: float) -> None:
-        if abs(f - self._fraction) * self.width() > 0.4:             # only when it would show
-            self._fraction = f
-            self.update()
+    def _head(self, fraction: float) -> int:
+        """The needle's place, in the screen's own pixels."""
+        return round(fraction * self.width() * self.devicePixelRatioF())
 
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        p.setPen(QtCore.Qt.PenStyle.NoPen)
-        w, h = self.width(), self.height()
-        if not len(self._peaks):
-            p.setBrush(QtGui.QColor(C["groove"]))
-            p.drawRoundedRect(QtCore.QRectF(0, h / 2 - 1, w, 2), 1, 1)
+    def set_fraction(self, f: float) -> None:
+        old, new = self._head(self._fraction), self._head(f)
+        if old == new:
             return
-        for f0, f1, color in self._bands:
-            c = QtGui.QColor(color)
-            c.setAlpha(38)
-            p.setBrush(c)
-            p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
+        self._fraction = f
+        dpr = self.devicePixelRatioF()                               # only the strip it moved over
+        left, right = int(min(old, new) / dpr) - 3, int(max(old, new) / dpr) + 4
+        self.update(left, 0, right - left, self.height())
+
+    def _draw(self) -> tuple[QtGui.QPixmap, QtGui.QPixmap]:
+        """The whole wave twice, still to come and played. While the song plays these are only copied."""
+        w, h, dpr = self.width(), self.height(), self.devicePixelRatioF()
         # As many bars as fit, each as loud as the loudest part it stands for.
         n = max(1, min(len(self._peaks), int(w / 4.6)))
         edges = np.linspace(0, len(self._peaks), n + 1).astype(int)
         levels = np.maximum.reduceat(self._peaks, edges[:-1])
         step, bar = w / n, 2.6
-        head = self._fraction * w
-        played, rest = QtGui.QPainterPath(), QtGui.QPainterPath()
+        bars = QtGui.QPainterPath()
         for i, v in enumerate(levels):
             bh = max(3.0, (0.08 + 0.92 * float(v) ** 1.25) * h)
-            x = i * step + (step - bar) / 2
-            path = played if x + bar / 2 <= head else rest
-            path.addRoundedRect(QtCore.QRectF(x, (h - bh) / 2, bar, bh), bar / 2, bar / 2)
-        p.fillPath(rest, QtGui.QColor(C["wave_rest"]))
-        p.fillPath(played, played_brush(head))
-        if self._fraction > 0:                                       # where it is now: a needle that lights
-            light = QtGui.QLinearGradient(head - 40, 0, head, 0)     # the bars it has just passed
-            glow, none = QtGui.QColor(C["text"]), QtGui.QColor(C["text"])
-            glow.setAlphaF(0.55)
-            none.setAlpha(0)
-            light.setColorAt(0, none)
-            light.setColorAt(1, glow)
-            p.fillPath(played, light)
-            p.setBrush(QtGui.QColor(C["text"]))
-            p.drawRoundedRect(QtCore.QRectF(min(max(head - 1, 0), w - 2), 0, 2, h), 1, 1)
+            bars.addRoundedRect(QtCore.QRectF(i * step + (step - bar) / 2, (h - bh) / 2, bar, bh), bar / 2, bar / 2)
+        pictures = []
+        for brush in (QtGui.QColor(C["wave_rest"]), played_brush(w)):
+            picture = QtGui.QPixmap(self.size() * dpr)
+            picture.setDevicePixelRatio(dpr)
+            picture.fill(QtCore.Qt.GlobalColor.transparent)
+            p = QtGui.QPainter(picture)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            for f0, f1, color in self._bands:
+                c = QtGui.QColor(color)
+                c.setAlpha(38)
+                p.setBrush(c)
+                p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
+            p.fillPath(bars, brush)
+            p.end()
+            pictures.append(picture)
+        return pictures[0], pictures[1]
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        w, h, dpr = self.width(), self.height(), self.devicePixelRatioF()
+        if not len(self._peaks):
+            p.fillRect(QtCore.QRectF(0, h / 2 - 1, w, 2), QtGui.QColor(C["groove"]))
+            return
+        key = (self.size(), dpr, C["key"])
+        if self._drawn is None or self._drawn[0] != key:
+            self._drawn = (key, *self._draw())
+        head = self._head(self._fraction)
+        for picture, left, right in ((self._drawn[2], 0, head), (self._drawn[1], head, self._drawn[1].width())):
+            if right > left:
+                p.drawPixmap(QtCore.QRectF(left / dpr, 0, (right - left) / dpr, h), picture,
+                             QtCore.QRectF(left, 0, right - left, picture.height()))
+        if self._fraction > 0:
+            p.fillRect(QtCore.QRectF(min(max(head / dpr - 1, 0), w - 2), 0, 2, h), QtGui.QColor(C["text"]))
 
     def _emit(self, x: float) -> None:
         f = min(max(x / max(1, self.width()), 0.0), 1.0)

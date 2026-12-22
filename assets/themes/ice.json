@@ -1,0 +1,28 @@
+{
+  "name": "Ice",
+  "accent": "#6EE7D8",
+  "accent2": "#38BDF8",
+  "background": "#0B0D12",
+  "dark": {
+    "background2": "#11151E",
+    "side": "#121620",
+    "card": "#1C2230",
+    "card2": "#161B26",
+    "panel": "#141924",
+    "glow": "#5EEAD4",
+    "text": "#F4F7FA",
+    "muted": "#A3AEC0",
+    "accent_text": "#081416",
+    "play": "#F4F7FA"
+  },
+  "light": {
+    "accent": "#0F766E",
+    "accent2": "#0284C7",
+    "background": "#F1F5F9",
+    "background2": "#E2E8F0",
+    "glow": "#0D9488",
+    "text": "#0F172A",
+    "muted": "#475569",
+    "play": "#0F172A"
+  }
+}
