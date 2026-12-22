@@ -2,138 +2,107 @@
 
 from __future__ import annotations
 
+import os
 from html import escape
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
-# Two palettes; C is the one in use. Painted widgets read C when they draw, so switching
-# theme (set_theme) and repainting changes everything at once.
-DARK = {
-    "bg": "#131118", "surface": "#1d1a24", "surface_hi": "#2a2633", "text": "#efeaf6",
-    "muted": "#9d95ab", "accent": "#b98bff", "accent_text": "#170d26", "error": "#ff8a8a",
-    "hover": "#353041", "disabled_text": "#5f5869", "primary_hover": "#c9a3ff",
-    "primary_disabled_bg": "#3a3347", "primary_disabled_text": "#7d7489", "link_hover": "#d4b8ff",
-    "line": "#3b3546", "chip_on_bg": "#3a2c55", "chip_on_text": "#e6d6ff",
-    "handle": "#efeaf6", "handle_border": "#efeaf6", "handle_hover": "#ffffff",
-    "play": "#efeaf6", "play_hover": "#ffffff", "off": "#4a4455", "wave_rest": "#4a4357",
-    "lane_hint": "#6f677c", "ring": "#ffffff", "playing_bg": "#2a2238",
-}
-LIGHT = {
-    "bg": "#f5f3f9", "surface": "#ffffff", "surface_hi": "#ebe7f2", "text": "#1d1826",
-    "muted": "#6b6379", "accent": "#7445e8", "accent_text": "#ffffff", "error": "#c23636",
-    "hover": "#e0daea", "disabled_text": "#a9a2b6", "primary_hover": "#6234d6",
-    "primary_disabled_bg": "#e4dfee", "primary_disabled_text": "#a39cb0", "link_hover": "#5528c4",
-    "line": "#d8d2e2", "chip_on_bg": "#ece3ff", "chip_on_text": "#3d1d94",
-    "handle": "#ffffff", "handle_border": "#bdb4cb", "handle_hover": "#f1ecfa",
-    "play": "#1d1826", "play_hover": "#3a3148", "off": "#c9c2d4", "wave_rest": "#cdc6d8",
-    "lane_hint": "#9890a6", "ring": "#1d1826", "playing_bg": "#ece3ff",
-}
-C: dict = dict(DARK)
+from .app import ROOT
+from .look import LOOK, LOOKS
+
+# The colours in use. Painted widgets read C when they draw, so switching theme (set_theme) and
+# repainting changes everything at once.
+C: dict = dict(LOOKS[LOOK]["dark"])
+
+
+def load_font() -> None:
+    """Cabin comes with the app, so it looks the same on every computer."""
+    for file in sorted((ROOT / "assets" / "fonts").glob("*.ttf")):
+        QtGui.QFontDatabase.addApplicationFont(str(file))
 
 
 def set_theme(name: str) -> str:
     """Switch to "light" or "dark"; returns the stylesheet to apply."""
     C.clear()
-    C.update(LIGHT if name == "light" else DARK)
+    C.update(LOOKS[os.environ.get("SLOREBA_LOOK", LOOK)]["light" if name == "light" else "dark"])
     return make_style(C)
 
 
 def make_style(c: dict) -> str:
     return f"""
-QWidget {{ color: {c['text']}; font-size: 14px; }}
-QMainWindow, QDialog, QMessageBox, QScrollArea, QWidget#page {{ background: {c['bg']}; border: none; }}
-QFrame#card {{ background: {c['surface']}; border-radius: 18px; }}
-QLabel[role="title"] {{ font-size: 22px; font-weight: 600; }}
-QLabel[role="section"] {{ color: {c['muted']}; font-size: 13px; font-weight: 600; letter-spacing: 0.5px; }}
-QLabel[role="muted"] {{ color: {c['muted']}; }}
+QWidget {{ color: {c['text']}; font-family: "Cabin"; font-size: 14px; font-weight: 700; }}
+QMainWindow, QScrollArea, QWidget#page {{ background: transparent; border: none; }}
+QDialog, QMessageBox {{ background: {c['bg']}; }}
+QLabel {{ background: transparent; }}
+QLabel[role="title"] {{ font-size: 25px; font-weight: 700; }}
+QLabel[role="album"] {{ font-size: 17px; font-weight: 700; }}
+QLabel[role="mini"] {{ font-size: 15px; font-weight: 700; }}
+QLabel[role="muted"] {{ color: {c['muted']}; font-size: 13px; font-weight: 600; }}
 QLabel[role="error"] {{ color: {c['error']}; }}
 
 QPushButton {{
-    background: {c['surface_hi']}; border: none; border-radius: 10px; padding: 9px 16px;
+    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 15px; padding: 6px 14px; min-height: 18px;
 }}
 QPushButton:hover {{ background: {c['hover']}; }}
-/* The focus ring takes its 2 px from the padding, not from the text. */
-QPushButton:focus {{ border: 2px solid {c['accent']}; padding: 7px 14px; }}
-QToolButton:focus {{ border: 2px solid {c['accent']}; padding: 4px 0; }}
-QPushButton[kind="primary"]:focus {{ border: 2px solid {c['text']}; padding: 12px 18px; }}
-QPushButton[kind="link"]:focus {{ border: none; text-decoration: underline; padding: 4px 2px; }}
-QPushButton:disabled {{ color: {c['disabled_text']}; background: {c['surface']}; }}
+QPushButton:focus {{ border-color: {c['accent']}; }}
+QPushButton:disabled {{ color: {c['disabled_text']}; }}
 QPushButton[kind="primary"] {{
-    background: {c['accent']}; color: {c['accent_text']}; font-weight: 600; font-size: 15px;
-    border-radius: 14px; padding: 14px 20px;
+    background: {c['accent']}; color: {c['accent_text']}; font-weight: 700; font-size: 15px;
+    border: 2px solid {c['accent']}; border-radius: 19px; padding: 6px 24px; min-height: 22px;
 }}
-QPushButton[kind="primary"]:hover {{ background: {c['primary_hover']}; }}
-QPushButton[kind="primary"]:disabled {{ background: {c['primary_disabled_bg']}; color: {c['primary_disabled_text']}; }}
-QPushButton[kind="link"] {{ background: transparent; color: {c['accent']}; padding: 4px 2px; }}
-QPushButton[kind="link"]:hover {{ color: {c['link_hover']}; }}
-QPushButton[kind="chip"] {{
-    background: transparent; border: 1px solid {c['line']}; border-radius: 16px; padding: 7px 14px;
+QPushButton[kind="primary"]:hover {{ background: {c['accent_far']}; border-color: {c['accent_far']}; }}
+QPushButton[kind="primary"]:focus {{ border-color: {c['text']}; }}
+QPushButton[kind="primary"]:disabled {{
+    background: {c['hover']}; border-color: transparent; color: {c['disabled_text']};
 }}
-QPushButton[kind="chip"]:hover {{ background: {c['surface_hi']}; }}
+QPushButton[kind="link"] {{ background: transparent; border: none; color: {c['accent']}; padding: 4px 2px; }}
+QPushButton[kind="link"]:hover {{ color: {c['text']}; }}
+QPushButton[kind="link"]:focus {{ text-decoration: underline; }}
+QPushButton[kind="chip"] {{ padding: 7px 12px; border-radius: 16px; color: {c['text']}; }}
 QPushButton[kind="chip"]:checked {{
-    background: {c['chip_on_bg']}; border-color: {c['accent']}; color: {c['chip_on_text']};
+    background: {c['chip_on_bg']}; border-color: {c['chip_on_edge']}; font-weight: 700;
 }}
-
-QSlider::groove:horizontal {{ height: 4px; background: {c['line']}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {c['accent']}; border-radius: 2px; }}
-QSlider::handle:horizontal {{
-    background: {c['handle']}; border: 1px solid {c['handle_border']}; width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
-}}
-QSlider::handle:horizontal:hover {{ background: {c['handle_hover']}; }}
-QSlider::handle:horizontal:focus {{ border: 2px solid {c['accent']}; }}
+QPushButton[kind="chip"]:focus {{ border-color: {c['text']}; }}
 
 QCheckBox {{ spacing: 10px; background: transparent; }}
-QCheckBox::indicator {{ width: 40px; height: 22px; border-radius: 11px; background: {c['line']}; }}
+QCheckBox::indicator {{ width: 40px; height: 22px; border-radius: 11px; background: {c['groove']}; }}
 QCheckBox::indicator:checked {{ background: {c['accent']}; }}
 
-QToolButton {{ background: transparent; border: none; color: {c['muted']}; padding: 6px 0; font-size: 14px; }}
-QToolButton:hover {{ color: {c['text']}; }}
+QProgressBar {{ background: {c['groove']}; border: none; border-radius: 3px; min-height: 6px; max-height: 6px; }}
+QProgressBar::chunk {{ background: {c['accent']}; border-radius: 3px; }}
 
-QProgressBar {{ background: {c['line']}; border: none; border-radius: 4px; height: 8px; }}
-QProgressBar::chunk {{ background: {c['accent']}; border-radius: 4px; }}
-
-QLineEdit {{
-    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 10px; padding: 9px 12px;
+QLineEdit, QDoubleSpinBox, QComboBox {{
+    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 12px; padding: 8px 12px;
+    selection-background-color: {c['accent']}; selection-color: {c['accent_text']};
 }}
-QLineEdit:focus {{ border-color: {c['accent']}; }}
-QDoubleSpinBox, QComboBox {{
-    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 10px; padding: 7px 10px;
-}}
-QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
+QLineEdit:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {c['surface_hi']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
-QMenu {{ background: {c['surface_hi']}; border: 1px solid {c['line']}; border-radius: 10px; padding: 6px; }}
-QMenu::item {{ padding: 8px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {c['chip_on_bg']}; }}
+QComboBox QAbstractItemView {{ background: {c['menu']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
 QFrame#editor {{ background: {c['surface_hi']}; border-radius: 14px; }}
-QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{
-    background: {c['bg']}; padding: 6px 8px;
-}}
-QListWidget {{ background: {c['bg']}; border: none; outline: none; }}
+QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{ padding: 5px 8px; }}
+
+QMenu {{ background: {c['menu']}; border: 1px solid {c['line']}; border-radius: 12px; padding: 6px; }}
+QMenu::item {{ padding: 8px 18px; border-radius: 8px; background: transparent; }}
+QMenu::item:selected {{ background: {c['hover']}; }}
+QMenu::item:disabled {{ color: {c['muted']}; }}
+QMenu::separator {{ height: 1px; background: {c['line']}; margin: 5px 10px; }}
+QToolTip {{ background: {c['menu']}; color: {c['text']}; border: 1px solid {c['line']}; padding: 5px 7px; }}
+
+QListWidget {{ background: transparent; border: none; outline: none; }}
 QListWidget::item {{ border-radius: 10px; }}
-QListWidget::item:hover {{ background: {c['surface']}; }}
+QListWidget::item:hover {{ background: {c['surface_hi']}; }}
 QListWidget::item:selected {{ background: {c['chip_on_bg']}; color: {c['text']}; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 5px; min-height: 30px; }}
+QListWidget#tracks::item:selected {{ background: transparent; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; }}
+QScrollBar::handle:vertical {{ background: {c['groove']}; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-QFrame#sidebar {{ background: {c['surface']}; border: none; }}
-QLabel[role="album"] {{ font-size: 17px; font-weight: 600; }}
-QListWidget#tracks {{ background: transparent; }}
-QListWidget#tracks::item {{ border-radius: 8px; }}
-QListWidget#tracks::item:hover {{ background: {c['surface_hi']}; }}
-QFrame#mini {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 16px; }}
-QLabel[role="mini"] {{ font-size: 14px; font-weight: 600; }}
-QToolTip {{ background: {c['surface_hi']}; color: {c['text']}; border: 1px solid {c['line']}; padding: 5px; }}
-QListWidget#tracks:focus {{ border: none; }}
-QListWidget#tracks::item:selected {{ background: {c['playing_bg']}; }}
 """
 
 
 def current_style() -> str:
     return make_style(C)
-
 
 
 def set_role(widget: QtWidgets.QWidget, prop: str, value: str) -> QtWidgets.QWidget:
@@ -216,8 +185,92 @@ class Toggle(QtWidgets.QCheckBox):
         p.drawEllipse(QtCore.QRectF(x, r.top() + 3, d, d))
 
 
+class Panel(QtWidgets.QFrame):
+    """A sheet of glass: see-through, a hairline edge, and light caught along the top."""
+
+    def __init__(self, kind: str = "panel", radius: int = 22, parent=None) -> None:
+        super().__init__(parent)
+        self.kind, self.radius = kind, radius
+        self.lit = False                         # a file is held over the window
+        self._drawn: tuple | None = None         # (what for, picture): the waveform on top moves all the time
+
+    def set_lit(self, on: bool) -> None:
+        self.lit = on
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), dpr, C["name"], self.lit)
+        if self._drawn is None or self._drawn[0] != key:
+            picture = QtGui.QPixmap(self.size() * dpr)
+            picture.setDevicePixelRatio(dpr)
+            picture.fill(QtCore.Qt.GlobalColor.transparent)
+            self._draw(picture)
+            self._drawn = (key, picture)
+        area = QtCore.QRectF(event.rect())
+        QtGui.QPainter(self).drawPixmap(area, self._drawn[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+
+    def _draw(self, picture: QtGui.QPixmap) -> None:
+        p = QtGui.QPainter(picture)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self.kind == "hero":
+            fill = QtGui.QLinearGradient(0, 0, 0, r.height())
+            fill.setColorAt(0, QtGui.QColor(C["hero_top"]))
+            fill.setColorAt(1, QtGui.QColor(C["hero_low"]))
+            p.setBrush(fill)
+        else:
+            p.setBrush(QtGui.QColor(C["panel"]))
+        p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 1.5) if self.lit else QtGui.QColor(C["edge"]))
+        p.drawRoundedRect(r, self.radius, self.radius)
+        if not self.lit:
+            rim = QtGui.QLinearGradient(r.left() + self.radius, 0, r.right() - self.radius, 0)
+            bright, none = QtGui.QColor(C["rim"]), QtGui.QColor(C["rim"])
+            none.setAlpha(0)
+            for at, color in ((0, none), (0.3, bright), (0.7, bright), (1, none)):
+                rim.setColorAt(at, color)
+            p.setPen(QtGui.QPen(QtGui.QBrush(rim), 1))
+            p.drawLine(QtCore.QPointF(r.left() + self.radius, 0.5), QtCore.QPointF(r.right() - self.radius, 0.5))
+
+
+class SidePanel(QtWidgets.QFrame):
+    """The album's side of the window: a slightly deeper glass, down the whole height."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.fillRect(self.rect(), QtGui.QColor(C["side"]))
+        p.fillRect(self.width() - 1, 0, 1, self.height(), QtGui.QColor(C["edge"]))
+
+
+class Emblem(QtWidgets.QWidget):
+    """A small drawn sound wave for the first screen."""
+
+    HEIGHTS = (0.22, 0.42, 0.7, 0.45, 0.85, 1.0, 0.62, 0.8, 0.5, 0.34, 0.2)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(97, 44)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(played_brush(self.width()))
+        for i, v in enumerate(self.HEIGHTS):
+            h = v * self.height()
+            p.drawRoundedRect(QtCore.QRectF(i * 9.2, (self.height() - h) / 2, 5, h), 2.5, 2.5)
+
+
+def played_brush(width: float) -> QtGui.QBrush:
+    """The accent, running into its second colour from left to right."""
+    g = QtGui.QLinearGradient(0, 0, max(1.0, width), 0)
+    g.setColorAt(0, QtGui.QColor(C["accent_far"]))
+    g.setColorAt(1, QtGui.QColor(C["accent"]))
+    return QtGui.QBrush(g)
+
+
 class PlayButton(QtWidgets.QAbstractButton):
-    """Round play/pause button."""
+    """Round play/pause button, with a thin ring of glass around it."""
 
     def __init__(self, parent=None, size: int = 68) -> None:
         super().__init__(parent)
@@ -237,25 +290,28 @@ class PlayButton(QtWidgets.QAbstractButton):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        p.setPen(QtCore.Qt.PenStyle.NoPen)
-        base = QtGui.QColor(C["play"] if self.isEnabled() else C["off"])
-        if self.isEnabled() and self.underMouse():
-            base = QtGui.QColor(C["play_hover"])
-        p.setBrush(base)
-        p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
-        p.setBrush(QtGui.QColor(C["bg"]))
         p.scale(self._k, self._k)
         c = QtCore.QPointF(34, 34)
+        over = self.isEnabled() and self.underMouse()
+        halo = QtGui.QColor(C["accent"] if self.playing or over else C["text"])
+        halo.setAlphaF(0.30 if over else 0.22 if self.playing else 0.10)
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, 33.5, 33.5)
+        size = 27.5 if self.isDown() else 29
+        p.setBrush(QtGui.QColor(C["play"] if self.isEnabled() else C["off"]))
+        p.drawEllipse(c, size, size)
+        ink = QtGui.QColor(C["play_ink"])
+        p.setBrush(ink)
         if self.playing:
-            for dx in (-7, 3):
-                p.drawRoundedRect(QtCore.QRectF(c.x() + dx, c.y() - 11, 5, 22), 1.5, 1.5)
-        else:
-            tri = QtGui.QPolygonF([
-                QtCore.QPointF(c.x() - 7, c.y() - 12),
-                QtCore.QPointF(c.x() - 7, c.y() + 12),
-                QtCore.QPointF(c.x() + 13, c.y()),
-            ])
-            p.drawPolygon(tri)
+            for dx in (-8, 2.5):
+                p.drawRoundedRect(QtCore.QRectF(c.x() + dx, c.y() - 10, 5.5, 20), 2, 2)
+        else:                                        # a little to the right, or it looks off centre
+            p.setPen(QtGui.QPen(ink, 3, QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap,
+                                QtCore.Qt.PenJoinStyle.RoundJoin))
+            p.drawPolygon(QtGui.QPolygonF([
+                QtCore.QPointF(c.x() - 5.5, c.y() - 9), QtCore.QPointF(c.x() - 5.5, c.y() + 9),
+                QtCore.QPointF(c.x() + 9.5, c.y())]))
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.update()
@@ -281,7 +337,7 @@ class SkipButton(QtWidgets.QAbstractButton):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         if self.isEnabled() and self.underMouse():
-            p.setBrush(QtGui.QColor(C["surface_hi"]))
+            p.setBrush(QtGui.QColor(C["hover"]))
             p.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
         p.setBrush(QtGui.QColor(C["text"] if self.isEnabled() else C["off"]))
         c = QtCore.QPointF(self.width() / 2, self.height() / 2)
@@ -314,7 +370,24 @@ _ICONS = {
     "float": '<path d="M20 11V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h4M13 14h7a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/>',
     "expand": '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
     "close": '<path d="M6 6l12 12M18 6L6 18"/>',
+    "folder": '<path d="M3 18V7a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    "sun": '<path d="M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4'
+           'M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+    "moon": '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+    "info": '<path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 11v5.5M12 7.6v.1"/>',
+    "chevron": '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
+    "win_min": '<path d="M4 12h16"/>',
+    "win_max": '<path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
+    "win_restore": '<path d="M6 8.5h8A1.5 1.5 0 0 1 15.500 10v8A1.5 1.5 0 0 1 14 19.500H6A1.5 1.5 0 0 1 4.500 18v-8'
+                   'A1.5 1.5 0 0 1 6 8.500zM8.500 5H17a2.500 2.500 0 0 1 2.500 2.500V16"/>',
+    "win_close": '<path d="M5 5l14 14M19 5L5 19"/>',
 }
+
+
+def draw_icon(p: QtGui.QPainter, name: str, color: str, at: QtCore.QRectF, weight: float = 1.8) -> None:
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" '
+           f'stroke-width="{weight}" stroke-linecap="round" stroke-linejoin="round">{_ICONS[name]}</g></svg>')
+    QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p, at)
 
 
 class IconButton(QtWidgets.QAbstractButton):
@@ -324,6 +397,7 @@ class IconButton(QtWidgets.QAbstractButton):
         super().__init__(parent)
         self._icon = icon
         self._on = False
+        self._ring = False
         self.setFixedSize(size, size)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
@@ -337,24 +411,27 @@ class IconButton(QtWidgets.QAbstractButton):
             self.setToolTip(name)
             self.update()
 
+    def focusInEvent(self, e) -> None:  # noqa: N802
+        # The ring is for people using the keyboard, not for a window that has just opened.
+        self._ring = e.reason() in (QtCore.Qt.FocusReason.TabFocusReason, QtCore.Qt.FocusReason.BacktabFocusReason)
+        super().focusInEvent(e)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         w = self.width()
-        if self.underMouse() or self.hasFocus():
-            p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if self.hasFocus() else QtCore.Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(C["surface_hi"]))
+        ring = self.hasFocus() and self._ring
+        if self.underMouse() or ring:
+            p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if ring else QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(C["hover"]))
             p.drawEllipse(self.rect().adjusted(1, 1, -2, -2))
         color = C["accent"] if self._on else C["text"] if self.underMouse() else C["muted"]
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" '
-               f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{_ICONS[self._icon]}</g></svg>')
         side = round(w * 0.56)
-        at = QtCore.QRectF((w - side) / 2, (w - side) / 2, side, side)
-        QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p, at)
+        draw_icon(p, self._icon, color, QtCore.QRectF((w - side) / 2, (w - side) / 2, side, side))
         if self._on:
             p.setPen(QtCore.Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(C["accent"]))
-            p.drawEllipse(QtCore.QPointF(w / 2, w - 4.5), 1.8, 1.8)
+            p.drawEllipse(QtCore.QPointF(w / 2, w - 3.5), 1.8, 1.8)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.update()
@@ -369,6 +446,113 @@ class IconButton(QtWidgets.QAbstractButton):
         super().keyPressEvent(e)
 
 
+class MoreButton(QtWidgets.QAbstractButton):
+    """A line of text with a small arrow that turns down when it is open."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.setText(text)
+        self.setCheckable(True)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(text)
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802
+        self.ensurePolished()
+        return QtCore.QSize(self.fontMetrics().horizontalAdvance(self.text()) + 26, 26)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        color = C["text"] if self.underMouse() or self.hasFocus() else C["muted"]
+        p.save()
+        p.translate(8, self.height() / 2)
+        p.rotate(90 if self.isChecked() else 0)
+        draw_icon(p, "chevron", color, QtCore.QRectF(-7, -7, 14, 14), 2.2)
+        p.restore()
+        p.setPen(QtGui.QColor(color))
+        p.drawText(self.rect().adjusted(22, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignVCenter, self.text())
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+
+class Slider(QtWidgets.QSlider):
+    """A groove, its filled part and a knob. A press jumps there; `rest` is where the control does
+    nothing, shown by a small mark. `middle`: fill from that mark instead of from the left."""
+
+    KNOB = 8.0
+
+    def __init__(self, rest: int | None = None, middle: bool = False) -> None:
+        super().__init__(QtCore.Qt.Orientation.Horizontal)
+        self.rest, self.middle = rest, middle
+        self.setMinimumHeight(28)
+        self.setMouseTracking(True)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+
+    def _x(self, value: int) -> float:
+        span = max(1, self.maximum() - self.minimum())
+        return self.KNOB + (value - self.minimum()) / span * (self.width() - 2 * self.KNOB)
+
+    def _go(self, x: float) -> None:
+        f = (x - self.KNOB) / max(1.0, self.width() - 2 * self.KNOB)
+        self.setValue(self.minimum() + round(min(max(f, 0.0), 1.0) * (self.maximum() - self.minimum())))
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.setSliderDown(True)
+            self._go(e.position().x())
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        if self.isSliderDown():
+            self._go(e.position().x())
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        self.setSliderDown(False)
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        cy, w, x = self.height() / 2, self.width(), self._x(self.value())
+        groove = QtCore.QRectF(0, cy - 3, w, 6)
+        p.setBrush(QtGui.QColor(C["groove"]))
+        p.drawRoundedRect(groove, 3, 3)
+        start = self._x(self.rest) if self.middle and self.rest is not None else 0.0
+        p.setBrush(played_brush(x))
+        p.drawRoundedRect(QtCore.QRectF(min(start, x), cy - 3, max(6.0, abs(x - start)), 6), 3, 3)
+        if self.rest is not None and abs(self._x(self.rest) - x) > self.KNOB + 2:
+            p.setBrush(QtGui.QColor(C["text"]))
+            p.drawEllipse(QtCore.QPointF(self._x(self.rest), cy), 1.5, 1.5)
+        if self.isSliderDown() or self.underMouse() or self.hasFocus():
+            halo = QtGui.QColor(C["accent"])
+            halo.setAlphaF(0.32 if self.isSliderDown() else 0.22)
+            p.setBrush(halo)
+            p.drawEllipse(QtCore.QPointF(x, cy), 13, 13)
+        p.setBrush(QtGui.QColor(0, 0, 0, 40))                         # a hint of shadow under the knob
+        p.drawEllipse(QtCore.QPointF(x, cy + 1), self.KNOB + 0.5, self.KNOB + 0.5)
+        p.setBrush(QtGui.QColor("#FFFFFF" if C["name"].endswith("light") else C["text"]))
+        p.setPen(QtGui.QPen(QtGui.QColor(C["accent"]), 2) if C["name"].endswith("light") else QtCore.Qt.PenStyle.NoPen)
+        p.drawEllipse(QtCore.QPointF(x, cy), self.KNOB - 0.5, self.KNOB - 0.5)
+
+
+def soft_menu(menu: QtWidgets.QMenu) -> QtWidgets.QMenu:
+    """Round corners without a square behind them."""
+    menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.WindowType.FramelessWindowHint
+                        | QtCore.Qt.WindowType.NoDropShadowWindowHint)
+    menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+    return menu
+
+
 class VolumeButton(IconButton):
     """Volume: scroll over it, or click for a slider."""
 
@@ -376,11 +560,11 @@ class VolumeButton(IconButton):
 
     def __init__(self, parent=None) -> None:
         super().__init__("volume", "Volume", parent=parent)
-        self._menu = QtWidgets.QMenu(self)
+        self._menu = soft_menu(QtWidgets.QMenu(self))
         box = QtWidgets.QWidget()
         lay = QtWidgets.QHBoxLayout(box)
         lay.setContentsMargins(12, 8, 12, 8)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        self.slider = Slider()
         self.slider.setRange(0, 100)
         self.slider.setFixedWidth(150)
         self.slider.setAccessibleName("Volume")
@@ -438,7 +622,7 @@ class Waveform(QtWidgets.QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(64)
+        self.setMinimumHeight(88)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._peaks = np.zeros(0)
         self._fraction = 0.0
@@ -449,7 +633,7 @@ class Waveform(QtWidgets.QWidget):
         self._bands = bands
         self.update()
 
-    def set_audio(self, audio: np.ndarray | None, buckets: int = 160) -> None:
+    def set_audio(self, audio: np.ndarray | None, buckets: int = 480) -> None:
         if audio is None or audio.shape[1] < buckets:
             self._peaks = np.zeros(0)
         else:
@@ -460,7 +644,7 @@ class Waveform(QtWidgets.QWidget):
         self.update()
 
     def set_fraction(self, f: float) -> None:
-        if abs(f - self._fraction) > 1e-4:
+        if abs(f - self._fraction) * self.width() > 0.4:             # only when it would show
             self._fraction = f
             self.update()
 
@@ -469,9 +653,8 @@ class Waveform(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         w, h = self.width(), self.height()
-        n = len(self._peaks)
-        if n == 0:
-            p.setBrush(QtGui.QColor(C["line"]))
+        if not len(self._peaks):
+            p.setBrush(QtGui.QColor(C["groove"]))
             p.drawRoundedRect(QtCore.QRectF(0, h / 2 - 1, w, 2), 1, 1)
             return
         for f0, f1, color in self._bands:
@@ -479,15 +662,30 @@ class Waveform(QtWidgets.QWidget):
             c.setAlpha(38)
             p.setBrush(c)
             p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
-        step = w / n
-        bar = max(1.5, step * 0.6)
-        played = QtGui.QColor(C["accent"])
-        rest = QtGui.QColor(C["wave_rest"])
-        for i, v in enumerate(self._peaks):
-            bh = max(3.0, (0.12 + 0.88 * float(v)) * h)
+        # As many bars as fit, each as loud as the loudest part it stands for.
+        n = max(1, min(len(self._peaks), int(w / 4.6)))
+        edges = np.linspace(0, len(self._peaks), n + 1).astype(int)
+        levels = np.maximum.reduceat(self._peaks, edges[:-1])
+        step, bar = w / n, 2.6
+        head = self._fraction * w
+        played, rest = QtGui.QPainterPath(), QtGui.QPainterPath()
+        for i, v in enumerate(levels):
+            bh = max(3.0, (0.08 + 0.92 * float(v) ** 1.25) * h)
             x = i * step + (step - bar) / 2
-            p.setBrush(played if (i + 0.5) / n <= self._fraction else rest)
-            p.drawRoundedRect(QtCore.QRectF(x, (h - bh) / 2, bar, bh), bar / 2, bar / 2)
+            path = played if x + bar / 2 <= head else rest
+            path.addRoundedRect(QtCore.QRectF(x, (h - bh) / 2, bar, bh), bar / 2, bar / 2)
+        p.fillPath(rest, QtGui.QColor(C["wave_rest"]))
+        p.fillPath(played, played_brush(head))
+        if self._fraction > 0:                                       # where it is now: a needle that lights
+            light = QtGui.QLinearGradient(head - 40, 0, head, 0)     # the bars it has just passed
+            glow, none = QtGui.QColor(C["text"]), QtGui.QColor(C["text"])
+            glow.setAlphaF(0.55)
+            none.setAlpha(0)
+            light.setColorAt(0, none)
+            light.setColorAt(1, glow)
+            p.fillPath(played, light)
+            p.setBrush(QtGui.QColor(C["text"]))
+            p.drawRoundedRect(QtCore.QRectF(min(max(head - 1, 0), w - 2), 0, 2, h), 1, 1)
 
     def _emit(self, x: float) -> None:
         f = min(max(x / max(1, self.width()), 0.0), 1.0)
@@ -509,20 +707,20 @@ class SliderRow(QtWidgets.QWidget):
 
     changed = QtCore.Signal(float)
 
-    def __init__(self, label: str, lo: float, hi: float, step: float, fmt, parent=None) -> None:
-        super().__init__(parent)
+    def __init__(self, label: str, lo: float, hi: float, step: float, fmt, rest: float | None = None,
+                 middle: bool = False) -> None:
+        super().__init__()
         self._lo, self._step, self._fmt = lo, step, fmt
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 2)
         lay.setSpacing(14)
         name = QtWidgets.QLabel(label)
-        name.setFixedWidth(64)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        name.setFixedWidth(60)
+        self.slider = Slider(None if rest is None else round((rest - lo) / step), middle)
         self.slider.setRange(0, round((hi - lo) / step))
         self.slider.setAccessibleName(label)
-        self.slider.setMinimumHeight(26)                 # room for the whole knob
         self.slider.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
-        self.value = set_role(QtWidgets.QLabel(), "role", "muted")
+        self.value = QtWidgets.QLabel()
         self.value.setFixedWidth(64)
         self.value.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(name)
@@ -707,6 +905,7 @@ class MomentLane(QtWidgets.QWidget):
             self._rows[i] = row
         rows = max(1, len(ends))
         self.setFixedHeight(rows * self.ROW + (rows - 1) * self.GAP)
+        self.setVisible(bool(self.moments))                  # nothing to show: no empty row either
 
     def _rect(self, i: int) -> QtCore.QRectF:
         m = self.moments[i]
@@ -719,11 +918,6 @@ class MomentLane(QtWidgets.QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        if not self.moments:
-            p.setPen(QtGui.QColor(C["lane_hint"]))
-            p.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter,
-                       "Effects on part of the song show up here")
-            return
         order = [i for i in range(len(self.moments)) if i != self.current]
         if self.current is not None:
             order.append(self.current)

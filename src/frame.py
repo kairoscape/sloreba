@@ -1,0 +1,339 @@
+"""The window's edge: no title bar, so the app reaches the top, and the glass it is made of.
+
+Windows keeps everything it does with a normal window (shadow, resizing, snapping, the snap menu on the
+maximise button). Elsewhere the window has no frame at all and Qt does the moving and resizing.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from .desktop import desktop
+from .widgets import C, IconButton, draw_icon
+
+STRIP = 44                       # height of the strip at the top that moves the window
+EDGE = 5                         # how close to the edge resizing starts
+Flag = QtCore.Qt.WindowType
+
+
+def _native() -> bool:
+    return sys.platform == "win32" and QtGui.QGuiApplication.platformName() == "windows"
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _user, _dwm = ctypes.WinDLL("user32"), ctypes.WinDLL("dwmapi")
+    _user.MonitorFromWindow.restype = wintypes.HANDLE
+    _user.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
+    _user.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+    _user.ScreenToClient.argtypes = (wintypes.HWND, ctypes.c_void_p)
+    _user.GetClientRect.argtypes = (wintypes.HWND, ctypes.c_void_p)
+    for _f in (_user.IsZoomed, _user.GetDpiForWindow):
+        _f.argtypes = (wintypes.HWND,)
+    _dwm.DwmSetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+
+    class _Monitor(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT),
+                    ("flags", wintypes.DWORD)]
+
+    class _Track(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("window", wintypes.HWND),
+                    ("hover", wintypes.DWORD)]
+
+
+    NCCALCSIZE, NCHITTEST, NCMOUSEMOVE, NCLDOWN, NCLUP, NCLDOUBLE, NCLEAVE = (
+        0x83, 0x84, 0xA0, 0xA1, 0xA2, 0xA3, 0x2A2)
+    CAPTION, MAXBUTTON, TOP, TOPLEFT, TOPRIGHT = 2, 9, 12, 13, 14
+
+
+def title_bar_dark(window: QtWidgets.QWidget, dark: bool) -> None:
+    """Match a normal title bar (the dialogs') to the theme; Windows follows its own setting otherwise."""
+    if _native():
+        value = ctypes.c_int(dark)
+        _dwm.DwmSetWindowAttribute(int(window.winId()), 20, ctypes.byref(value), 4)
+
+
+class _Button(IconButton):
+    """Minimise, maximise or close: flat, as wide as Windows' own."""
+
+    def __init__(self, icon: str, name: str) -> None:
+        super().__init__(icon, name)
+        self.setFixedSize(46, STRIP)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+        self.lit = False                     # hovered, as Windows sees it (the maximise button)
+
+    def set_lit(self, on: bool) -> None:
+        if on != self.lit:
+            self.lit = on
+            self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QtGui.QPainter(self)
+        over = self.lit or self.underMouse()
+        closing = over and self._icon == "win_close"
+        if over:
+            p.fillRect(self.rect(), QtGui.QColor("#d13b45" if closing else C["hover"]))
+        color = "#ffffff" if closing else C["text"] if over else C["muted"]
+        draw_icon(p, self._icon, color, QtCore.QRectF((self.width() - 16) / 2, (self.height() - 16) / 2, 16, 16), 1.5)
+
+
+class WindowButtons(QtWidgets.QWidget):
+    def __init__(self, window: QtWidgets.QWidget) -> None:
+        super().__init__()
+        self._window = window
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.min_btn = _Button("win_min", "Minimise")
+        self.max_btn = _Button("win_max", "Maximise")
+        self.close_btn = _Button("win_close", "Close")
+        self.min_btn.clicked.connect(window.showMinimized)
+        self.max_btn.clicked.connect(self.toggle_max)
+        self.close_btn.clicked.connect(window.close)
+        for b in (self.min_btn, self.max_btn, self.close_btn):
+            lay.addWidget(b)
+
+    def toggle_max(self) -> None:
+        self._window.showNormal() if self._window.isMaximized() else self._window.showMaximized()
+
+    def sync(self) -> None:
+        big = self._window.isMaximized()
+        self.max_btn.set_state("win_restore" if big else "win_max", "Restore" if big else "Maximise")
+
+
+class _Grip(QtWidgets.QWidget):
+    """An invisible edge to resize by, where the system gives the window none."""
+
+    def __init__(self, window: QtWidgets.QWidget, edges) -> None:
+        super().__init__(window)
+        self.edges = edges
+        E, S = QtCore.Qt.Edge, QtCore.Qt.CursorShape
+        both = bool(edges & (E.LeftEdge | E.RightEdge)) and bool(edges & (E.TopEdge | E.BottomEdge))
+        slash = edges in (E.TopEdge | E.RightEdge, E.BottomEdge | E.LeftEdge)
+        self.setCursor((S.SizeBDiagCursor if slash else S.SizeFDiagCursor) if both
+                       else S.SizeHorCursor if edges & (E.LeftEdge | E.RightEdge) else S.SizeVerCursor)
+
+    def place(self) -> None:
+        E, w, h, g = QtCore.Qt.Edge, self.window().width(), self.window().height(), EDGE
+        x, width = (0, g) if self.edges & E.LeftEdge else (w - g, g) if self.edges & E.RightEdge else (g, w - 2 * g)
+        y, height = (0, g) if self.edges & E.TopEdge else (h - g, g) if self.edges & E.BottomEdge else (g, h - 2 * g)
+        self.setGeometry(x, y, width, height)
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.window().windowHandle().startSystemResize(self.edges)
+
+
+class GlassWindow:
+    """Mixed into a top-level widget. Call set_up_glass() before the window is shown."""
+
+    buttons: WindowButtons | None = None
+    strip = STRIP
+    _grips: tuple = ()
+    _wash: tuple | None = None
+
+    def set_up_glass(self, resizable: bool = True) -> None:
+        self._follow = QtCore.QTimer(self, singleShot=True, interval=30)     # not on every step of a move
+        self._follow.timeout.connect(self.update)
+        desktop.changed.connect(self.update)
+        if not _native():
+            self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)     # round corners
+            self.setWindowFlag(Flag.FramelessWindowHint)
+            if resizable:
+                E = QtCore.Qt.Edge
+                self._grips = tuple(_Grip(self, e) for e in (
+                    E.TopEdge, E.BottomEdge, E.LeftEdge, E.RightEdge, E.TopEdge | E.LeftEdge,
+                    E.TopEdge | E.RightEdge, E.BottomEdge | E.LeftEdge, E.BottomEdge | E.RightEdge))
+            return
+        # Tell Qt that the space of the title bar is ours, or it would add its height to every size.
+        # It only reads this when it makes the window: make it, measure, and make it again.
+        self.create()
+        handle = self.windowHandle()
+        m = handle.frameMargins()
+        if m.top():
+            k = -handle.devicePixelRatio()
+            handle.setProperty("_q_windowsCustomMargins", QtCore.QMargins(
+                *(round(k * side) for side in (m.left(), m.top(), m.right(), m.bottom()))))
+            handle.destroy()
+            handle.create()
+
+    def dress(self, dark: bool) -> None:
+        """Whenever the window is shown or the theme changes."""
+        if _native():
+            h = int(self.windowHandle().winId())
+            for what, value in ((20, dark), (33, 2)):           # dark edge, round corners
+                number = ctypes.c_int(value)
+                _dwm.DwmSetWindowAttribute(h, what, ctypes.byref(number), 4)
+        desktop.look()
+        self.update()
+
+    # --- background --------------------------------------------------------------------------
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        if desktop.image(False) is not None and not self._follow.isActive():
+            self._follow.start()
+
+    def paint_glass(self, event) -> None:
+        """The blurred desktop, where the window stands on it, under a tint and a soft light. Those
+        two are drawn once per size and then only copied."""
+        dpr = self.devicePixelRatioF()
+        behind = desktop.image(C["name"].endswith("light"))
+        key = (self.size(), dpr, behind is not None, C["name"])
+        if self._wash is None or self._wash[0] != key:
+            self._wash = (key, wash(self.size(), dpr, behind is not None))
+        p = QtGui.QPainter(self)
+        if not _native() and not self.isMaximized():            # no system frame: our own corners
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setBrush(QtGui.QBrush(self._wash[1]))
+            p.setPen(QtGui.QPen(QtGui.QColor(C["edge"]), 1))
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+            return
+        area = QtCore.QRectF(event.rect())
+        if behind is not None:
+            on_screen = area.translated(QtCore.QPointF(self.mapToGlobal(QtCore.QPoint(0, 0))))
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(area, behind, desktop.part(on_screen, self.screen().geometry()))
+        p.drawPixmap(area, self._wash[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+
+    def place_grips(self) -> None:
+        for g in self._grips:
+            g.place()
+            g.setVisible(not self.isMaximized())
+            g.raise_()
+
+    # --- moving ------------------------------------------------------------------------------
+    def _is_empty(self, pos: QtCore.QPoint) -> bool:
+        """Is this a spot to move the window by, and not a control or something with a tooltip?"""
+        w = self.childAt(pos)
+        while w is not None and w is not self:
+            if isinstance(w, (QtWidgets.QAbstractButton, QtWidgets.QAbstractSlider, QtWidgets.QAbstractItemView,
+                              QtWidgets.QLineEdit)) or w.toolTip():
+                return False
+            w = w.parentWidget()
+        return True
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if (not _native() and e.button() == QtCore.Qt.MouseButton.LeftButton
+                and e.position().y() < self.strip and self.windowHandle() is not None):
+            self.windowHandle().startSystemMove()
+            return
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+        if not _native() and self.buttons is not None and e.position().y() < self.strip:
+            self.buttons.toggle_max()
+            return
+        super().mouseDoubleClickEvent(e)
+
+    # --- Windows' own messages ---------------------------------------------------------------
+    def nativeEvent(self, kind, message):  # noqa: N802
+        if sys.platform == "win32" and kind == b"windows_generic_MSG":
+            m = wintypes.MSG.from_address(int(message))
+            answer = None
+            if m.message == NCCALCSIZE and m.wParam:
+                answer = self._client_area(m)
+            elif m.message == NCHITTEST:
+                answer = self._what_is_at(m)
+            elif self.buttons is not None and m.message in (NCMOUSEMOVE, NCLDOWN, NCLUP, NCLDOUBLE, NCLEAVE):
+                answer = self._maximise_button(m)
+            if answer is not None:
+                return True, answer
+        return super().nativeEvent(kind, message)
+
+    def _client_area(self, m) -> int | None:
+        """The app gets the whole window but the invisible resize edges at the sides and the bottom."""
+        if self.buttons is None:                                # a window that can't be resized has no such edges
+            return 0
+        area = wintypes.RECT.from_address(m.lParam)
+        dpi = _user.GetDpiForWindow(m.hWnd)
+        padding = _user.GetSystemMetricsForDpi(92, dpi)
+        x, y = (_user.GetSystemMetricsForDpi(i, dpi) + padding for i in (32, 33))
+        area.left, area.right, area.bottom = area.left + x, area.right - x, area.bottom - y
+        if _user.IsZoomed(m.hWnd):
+            info = _Monitor(size=ctypes.sizeof(_Monitor))
+            _user.GetMonitorInfoW(_user.MonitorFromWindow(m.hWnd, 2), ctypes.byref(info))
+            area.top = max(area.top, info.work.top)             # the rest hangs over the screen's edge
+            if area.bottom >= info.all.bottom and area.top <= info.all.top:
+                area.bottom -= 1                                # leave a hidden taskbar an edge to come out of
+        return 0
+
+    def _what_is_at(self, m) -> int | None:
+        at = wintypes.POINT(ctypes.c_short(m.lParam & 0xFFFF).value, ctypes.c_short(m.lParam >> 16 & 0xFFFF).value)
+        _user.ScreenToClient(m.hWnd, ctypes.byref(at))
+        size = wintypes.RECT()
+        _user.GetClientRect(m.hWnd, ctypes.byref(size))
+        dpr = self.devicePixelRatioF()
+        found = None
+        if 0 <= at.x < size.right and 0 <= at.y < self.strip * dpr:
+            pos = QtCore.QPoint(int(at.x / dpr), int(at.y / dpr))
+            if self.buttons is not None and at.y < EDGE * dpr and not self.isMaximized():
+                found = TOPLEFT if at.x < 2 * EDGE * dpr else TOPRIGHT if at.x > size.right - 2 * EDGE * dpr else TOP
+            elif self.buttons is not None and self.childAt(pos) is self.buttons.max_btn:
+                found = MAXBUTTON                               # Windows shows its snap menu there
+            elif self._is_empty(pos):
+                found = CAPTION
+        if self.buttons is not None and found != MAXBUTTON:
+            self.buttons.max_btn.set_lit(False)
+        return found
+
+    def _maximise_button(self, m) -> int | None:
+        """Windows keeps the mouse to itself over the maximise button, so hover and click come here."""
+        button = self.buttons.max_btn
+        if m.message == NCLEAVE or m.wParam != MAXBUTTON:
+            button.set_lit(False)
+            return None
+        if m.message == NCMOUSEMOVE:
+            if not button.lit:
+                button.set_lit(True)
+                track = _Track(ctypes.sizeof(_Track), 0x12, m.hWnd, 0)       # say when it leaves
+                _user.TrackMouseEvent(ctypes.byref(track))
+            return None
+        if m.message == NCLUP:
+            self.buttons.toggle_max()
+        return 0
+
+
+_noise: dict[bool, QtGui.QImage] = {}
+
+
+def _grain(light: bool) -> QtGui.QImage:
+    """A faint grain: hides the bands a soft gradient would show, and looks like frosted glass."""
+    if light not in _noise:
+        level = np.random.default_rng(7).integers(0, 5, (128, 128), np.uint8)
+        pixels = np.repeat(level[..., None], 4, axis=2)         # specks of white, premultiplied
+        if light:
+            pixels[..., :3] = 0                                 # or of black, on a light window
+        _noise[light] = QtGui.QImage(pixels.tobytes(), 128, 128, 512,
+                              QtGui.QImage.Format.Format_ARGB32_Premultiplied).copy()
+    return _noise[light]
+
+
+def wash(size: QtCore.QSize, dpr: float, glass: bool) -> QtGui.QPixmap:
+    """Tint, light and grain. glass: see-through, for a picture underneath."""
+    w, h = max(1, round(size.width() * dpr)), max(1, round(size.height() * dpr))
+    image = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    p = QtGui.QPainter(image)
+    base = QtGui.QLinearGradient(0, 0, 0, h)
+    for at, key in ((0, "canvas_top"), (1, "canvas_low")):
+        color = QtGui.QColor(C[key])
+        color.setAlphaF(C["tint"] if glass else 1.0)
+        base.setColorAt(at, color)
+    p.fillRect(image.rect(), base)
+    for x, y, r, key in ((0.66, 0.20, 0.62, "glow"), (0.10, 1.0, 0.55, "glow_low")):
+        light = QtGui.QRadialGradient(x * w, y * h, r * max(w, h))
+        color = QtGui.QColor(C[key])
+        strength = color.alphaF()
+        for at in (0, 0.25, 0.5, 0.75, 1):                      # eases out, so no edge shows
+            color.setAlphaF(strength * (1 - at) ** 2)
+            light.setColorAt(at, color)
+        p.fillRect(image.rect(), light)
+    p.fillRect(image.rect(), QtGui.QBrush(_grain(C["name"].endswith("light"))))
+    p.end()
+    return QtGui.QPixmap.fromImage(image)

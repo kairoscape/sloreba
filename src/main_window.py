@@ -4,6 +4,7 @@ SCREEN CONTRACT
 - USER: someone at their computer with headphones on, wanting a slowed + reverb version of a
   song they already have.
 - JOB: pick a song, find the sound by ear, save it.
+- LOOK: glass over a soft light, right up to the top edge. No title bar and no app name.
 - SEE FIRST: the song card — its title and the big play button (before a song is picked: the
   "Choose a song" button).
 - GLANCE: the sound presets, and the three core sliders (Speed, Reverb, Bass).
@@ -13,8 +14,8 @@ SCREEN CONTRACT
 - OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
 - QUIET, beside play: shuffle, repeat, volume, and the floating player. The same controls are in
   the tray and on the keyboard's media keys.
-- PRIMARY ACTION: "Save song" (the only filled button once a song is loaded). Under it, a quiet
-  "Saves to <folder> · Change" line; the folder is local by default, never OneDrive.
+- PRIMARY ACTION: "Save song" (the only filled button once a song is loaded), always in reach at the
+  bottom. Beside it, a quiet "Saves to <folder> · Change"; the folder is local by default, never OneDrive.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from .audio_io import (
     pretty_dir, read_tags, render, save_mp3, scan_library, search_dirs, unique_path, worth_preparing,
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
+from .frame import STRIP, GlassWindow, WindowButtons, title_bar_dark
 from .media_keys import MediaKeys
 from .mini import MiniPlayer
 from .player import Player
@@ -48,12 +50,14 @@ from .settings import (
 )
 from .tray import Tray
 from .widgets import (
-    C, ElidedLabel, FlowLayout, IconButton, MomentLane, PlayButton, SkipButton, SliderRow, TimeEdit, Toggle,
-    TrackList, VolumeButton, Waveform, current_style, plain, set_role, set_theme, tip,
+    C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
+    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, plain, set_role,
+    set_theme, soft_menu, tip,
 )
 
 NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
 SIDEBAR_FROM = 760             # window width from which the album list fits
+COLUMN = 860                   # on a wide window the player stays this wide, in the middle
 
 
 # --- background work -----------------------------------------------------------------------
@@ -116,6 +120,7 @@ def say(parent, title: str, text: str, icon=QtWidgets.QMessageBox.Icon.Warning) 
     box = QtWidgets.QMessageBox(icon, title, "", QtWidgets.QMessageBox.StandardButton.Ok, parent)
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setText(text)
+    title_bar_dark(box, C["name"].endswith("dark"))
     box.exec()
 
 
@@ -278,7 +283,7 @@ def ask_folder(parent) -> str:
 
 
 class TrackDelegate(QtWidgets.QStyledItemDelegate):
-    """A sidebar row: track number (or a play mark on the song playing) and the song name."""
+    """A sidebar row: track number and song name, lit when it is the one playing."""
 
     def paint(self, painter, option, index) -> None:
         opt = QtWidgets.QStyleOptionViewItem(option)
@@ -286,39 +291,40 @@ class TrackDelegate(QtWidgets.QStyledItemDelegate):
         title, playing = opt.text, bool(index.data(PLAYING_ROLE))
         opt.text = ""
         opt.widget.style().drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
-        r = opt.rect.adjusted(10, 0, -10, 0)
+        r = opt.rect.adjusted(14, 0, -10, 0)
         painter.save()
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        if playing:
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.setBrush(QtGui.QColor(C["accent"]))
-            cy = r.center().y()
-            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(r.left() + 4, cy - 5),
-                                                 QtCore.QPointF(r.left() + 4, cy + 5),
-                                                 QtCore.QPointF(r.left() + 12, cy)]))
-        else:
-            painter.setPen(QtGui.QColor(C["muted"]))
-            painter.drawText(QtCore.QRect(r.left(), r.top(), 24, r.height()),
-                             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                             str(index.row() + 1))
         f = QtGui.QFont(opt.font)
-        f.setBold(playing)
+        f.setWeight(QtGui.QFont.Weight.Bold if playing else QtGui.QFont.Weight.DemiBold)
+        if playing:                                  # lit glass, with a bar of light on its left edge
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(C["playing_bg"]))
+            painter.drawRoundedRect(QtCore.QRectF(opt.rect).adjusted(0, 1, 0, -1), 10, 10)
+            painter.setBrush(QtGui.QColor(C["accent"]))
+            painter.drawRoundedRect(QtCore.QRectF(opt.rect.left(), r.center().y() - 8, 3, 17), 1.5, 1.5)
+        elif opt.state & QtWidgets.QStyle.StateFlag.State_Selected and opt.widget.hasFocus():
+            painter.setPen(QtGui.QPen(QtGui.QColor(C["line"]), 1))   # where the arrow keys are
+            painter.drawRoundedRect(QtCore.QRectF(opt.rect).adjusted(1, 1, -1, -1), 10, 10)
         painter.setFont(f)
-        painter.setPen(QtGui.QColor(C["accent"] if playing else C["text"]))
-        tr = r.adjusted(30, 0, 0, 0)
+        painter.setPen(QtGui.QColor(C["accent"] if playing else C["muted"]))
+        painter.drawText(QtCore.QRect(r.left(), r.top(), 24, r.height()),
+                         QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                         str(index.row() + 1))
+        painter.setPen(QtGui.QColor(C["text"]))
+        tr = r.adjusted(28, 0, 0, 0)
         painter.drawText(tr, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                          QtGui.QFontMetrics(f).elidedText(title, QtCore.Qt.TextElideMode.ElideRight, tr.width()))
         painter.restore()
 
     def sizeHint(self, option, index):
-        return QtCore.QSize(180, QtGui.QFontMetrics(option.font).height() + 18)
+        return QtCore.QSize(180, QtGui.QFontMetrics(option.font).height() + 20)
 
 
 PLAYING_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
 
 
 # --- main window ---------------------------------------------------------------------------
-class MainWindow(QtWidgets.QMainWindow):
+class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     quitting = QtCore.Signal()
 
     def __init__(self, open_path: str | None = None) -> None:
@@ -326,6 +332,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("Sloreba")
         self.setStyleSheet(set_theme(self._effective_theme()))
         self.setAcceptDrops(True)
+        self.set_up_glass()
         self.setMinimumWidth(600)
         self._fit_to_screen()
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)     # so Space plays before anything is clicked
@@ -353,7 +360,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._listed: tuple | None = None
         self._audio: np.ndarray | None = None
         self._sr = 44100
-        self._title = ""
+        self._title = self._shown = ""               # as saved, and as shown (without a track number)
         self._artist: str | None = None
         self._exporter: Worker | None = None
         self._quit_after_save = False
@@ -418,29 +425,44 @@ class MainWindow(QtWidgets.QMainWindow):
         self.resize(max(w, 600), max(h, 400))
 
     def _build(self) -> None:
+        def column(widget) -> QtWidgets.QHBoxLayout:
+            """In the middle, and never wider than COLUMN."""
+            row = QtWidgets.QHBoxLayout()
+            row.setContentsMargins(28, 0, 28, 0)
+            row.addStretch(1)
+            row.addWidget(widget, 1000)
+            row.addStretch(1)
+            widget.setMaximumWidth(COLUMN)
+            return row
+
+        central = QtWidgets.QWidget(objectName="page")
+        split = QtWidgets.QHBoxLayout(central)
+        split.setContentsMargins(0, 0, 0, 0)
+        split.setSpacing(0)
+        split.addWidget(self._build_sidebar())
+        stage = QtWidgets.QVBoxLayout()
+        stage.setSpacing(0)
+        split.addLayout(stage, 1)
+        self.setCentralWidget(central)
+        stage.addWidget(self._build_strip())
+
         scroll = QtWidgets.QScrollArea()
         scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QtWidgets.QWidget(objectName="page")
         scroll.setWidget(page)
-        central = QtWidgets.QWidget(objectName="page")
-        split = QtWidgets.QHBoxLayout(central)
-        split.setContentsMargins(0, 0, 0, 0)
-        split.setSpacing(0)
-        split.addWidget(self._build_sidebar())
-        split.addWidget(scroll, 1)
-        self.setCentralWidget(central)
+        scroll.viewport().setAutoFillBackground(False)
+        stage.addWidget(scroll, 1)
         root = QtWidgets.QVBoxLayout(page)
-        root.setContentsMargins(24, 24, 24, 24)
-        root.setSpacing(0)
-        root.addStretch(0)            # grows only before a song is picked, to centre the card
-        self._root = root
+        root.setContentsMargins(0, 4, 0, 14)
+        root.setSpacing(14)
+        root.addStretch(1)
 
         # Song card
-        card = QtWidgets.QFrame(objectName="card")
+        card = self.card = Panel("hero")
         cl = QtWidgets.QVBoxLayout(card)
-        cl.setContentsMargins(22, 20, 22, 20)
+        cl.setContentsMargins(26, 22, 26, 20)
         cl.setSpacing(6)
         self.song_stack = QtWidgets.QStackedWidget()
         cl.addWidget(self.song_stack)
@@ -448,11 +470,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # - empty state
         empty = QtWidgets.QWidget()
         el = QtWidgets.QVBoxLayout(empty)
-        el.setContentsMargins(0, 18, 0, 18)
-        el.setSpacing(10)
+        el.setContentsMargins(0, 18, 0, 14)
+        el.setSpacing(8)
+        el.addStretch(1)
+        el.addWidget(Emblem(), 0, QtCore.Qt.AlignmentFlag.AlignCenter)
+        el.addSpacing(12)
         t = set_role(QtWidgets.QLabel("Pick a song to slow down"), "role", "title")
         t.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        hint = set_role(QtWidgets.QLabel("From your Music folder, or drop a song or a folder here."), "role", "muted")
+        hint = set_role(QtWidgets.QLabel("Or drop a song or a folder anywhere here."), "role", "muted")
         hint.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.empty_error = plain(role="error")
         self.empty_error.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
@@ -461,16 +486,16 @@ class MainWindow(QtWidgets.QMainWindow):
         choose = set_role(QtWidgets.QPushButton("Choose a song"), "kind", "primary")
         choose.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         choose.clicked.connect(self._choose_song)
-        choose.setMinimumWidth(220)
         el.addWidget(t)
         el.addWidget(hint)
-        el.addSpacing(8)
+        el.addSpacing(14)
         el.addWidget(choose, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
-        play_folder = set_role(QtWidgets.QPushButton("or play a whole folder"), "kind", "link")
+        play_folder = set_role(QtWidgets.QPushButton("Play a whole folder"), "kind", "link")
         play_folder.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         play_folder.clicked.connect(self._choose_folder)
         el.addWidget(play_folder, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
         el.addWidget(self.empty_error)
+        el.addStretch(1)
         self.song_stack.addWidget(empty)
 
         # - loaded state
@@ -482,15 +507,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.title_label = plain(role="title")
         self.title_label.setWordWrap(True)
         self.title_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Minimum)
-        change = set_role(QtWidgets.QPushButton("Change song"), "kind", "link")
+        change = QtWidgets.QPushButton("Change song")
         change.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         change.clicked.connect(self._choose_song)
         top.addWidget(self.title_label, 1)
+        self.mini_btn = IconButton("float", "Floating player (Ctrl+M)", 32)
+        self.mini_btn.clicked.connect(self._show_mini)
+        top.setSpacing(8)
         top.addWidget(change, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.mini_btn, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         ll.addLayout(top)
         self.subtitle = ElidedLabel("muted")
         ll.addWidget(self.subtitle)
-        ll.addSpacing(14)
+        ll.addSpacing(16)
         self.wave = Waveform()
         self.wave.seek.connect(self.player.seek)
         ll.addWidget(self.wave)
@@ -514,13 +543,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.add_btn = set_role(QtWidgets.QPushButton("+ Add effect"), "kind", "chip")
         self.add_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.add_btn.setToolTip("Put an effect on the song from where it's playing now")
-        add_menu = QtWidgets.QMenu(self.add_btn)
+        add_menu = soft_menu(QtWidgets.QMenu(self.add_btn))
         for key, eff in EFFECTS.items():
             add_menu.addAction(eff.label, lambda k=key: self._add_moment(k))
         self.add_btn.setMenu(add_menu)
         self.add_btn.setStyleSheet("QPushButton::menu-indicator { width: 0; }")
         transport.addWidget(self.add_btn, 0, 0, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter)
-        self.play_btn = PlayButton()
+        self.play_btn = PlayButton(size=70)
         self.play_btn.clicked.connect(self._toggle_play)
         center = QtWidgets.QHBoxLayout()
         center.setSpacing(8)
@@ -544,10 +573,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.volume_btn.set_volume(settings.get("play/volume"))
         self.player.set_volume(settings.get("play/volume"))
         self.volume_btn.changed.connect(self._set_volume)
-        self.mini_btn = IconButton("float", "Floating player (Ctrl+M)")
-        self.mini_btn.clicked.connect(self._show_mini)
         aside.addWidget(self.volume_btn)
-        aside.addWidget(self.mini_btn)
         transport.addLayout(aside, 0, 2, QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         ll.addLayout(transport)
         self.notice = plain(role="error")
@@ -567,16 +593,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.song_stack.addWidget(loading)
         self._pages = {"empty": empty, "loaded": loaded, "loading": loading}
 
-        root.addWidget(card)
-        root.addSpacing(28)
+        root.addLayout(column(card))
 
-        # Controls (dimmed until a song is loaded)
-        self.controls = QtWidgets.QWidget()
+        # Sound (once a song is loaded)
+        self.controls = Panel()
         ctl = QtWidgets.QVBoxLayout(self.controls)
-        ctl.setContentsMargins(4, 0, 4, 0)
-        ctl.setSpacing(10)
-
-        ctl.addWidget(set_role(QtWidgets.QLabel("SOUND"), "role", "section"))
+        ctl.setContentsMargins(26, 20, 26, 14)
+        ctl.setSpacing(8)
         chips = QtWidgets.QWidget()
         flow = FlowLayout(chips)
         self.preset_buttons: dict[str, QtWidgets.QPushButton] = {}
@@ -590,7 +613,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ctl.addWidget(chips)
         ctl.addSpacing(12)
 
-        self.speed = SliderRow("Speed", 0.5, 2.0, 0.01, lambda v: f"{v:.2f}×")
+        self.speed = SliderRow("Speed", 0.5, 2.0, 0.01, lambda v: f"{v:.2f}×", rest=1.0)
         self.speed.changed.connect(lambda v: self._set(speed=round(v, 2)))
         self.reverb = SliderRow("Reverb", 0.0, 1.0, 0.01, lambda v: f"{v * 100:.0f}%")
         self.reverb.changed.connect(lambda v: self._set(reverb=round(v, 2)))
@@ -600,15 +623,10 @@ class MainWindow(QtWidgets.QMainWindow):
             ctl.addWidget(row)
 
         # More (on tap)
-        self.more_btn = QtWidgets.QToolButton()
-        self.more_btn.setText("More: pitch and effects")
-        self.more_btn.setCheckable(True)
-        self.more_btn.setArrowType(QtCore.Qt.ArrowType.RightArrow)
-        self.more_btn.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.more_btn = MoreButton("Pitch and more effects")
         self.more_btn.toggled.connect(self._toggle_more)
         ctl.addSpacing(4)
-        ctl.addWidget(self.more_btn)
+        ctl.addWidget(self.more_btn, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
 
         self.more = QtWidgets.QWidget()
         ml = QtWidgets.QVBoxLayout(self.more)
@@ -623,7 +641,7 @@ class MainWindow(QtWidgets.QMainWindow):
         kp_hint.setWordWrap(True)
         kp_hint.setContentsMargins(50, 0, 0, 4)
         ml.addWidget(kp_hint)
-        self.pitch = SliderRow("Pitch", -12, 12, 1, lambda v: f"{v:+.0f} st" if v else "0")
+        self.pitch = SliderRow("Pitch", -12, 12, 1, lambda v: f"{v:+.0f} st" if v else "0", rest=0, middle=True)
         self.pitch.changed.connect(lambda v: self._set(pitch=float(v)))
         ml.addWidget(self.pitch)
         ml.addWidget(set_role(QtWidgets.QLabel("On the whole song"), "role", "muted"))
@@ -641,70 +659,66 @@ class MainWindow(QtWidgets.QMainWindow):
         self.more.hide()
         ctl.addWidget(self.more)
 
-        root.addWidget(self.controls)
+        root.addLayout(column(self.controls))
         root.addStretch(1)
-        root.addSpacing(24)
 
-        # Save
+        # Save: a dock of glass at the bottom, always in reach
+        self.dock = Panel(radius=20)
+        self.dock.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
+        dock = QtWidgets.QVBoxLayout(self.dock)
+        dock.setContentsMargins(20, 9, 9, 9)
         self.save_stack = QtWidgets.QStackedWidget()
+        dock.addWidget(self.save_stack)
         idle = QtWidgets.QWidget()
-        il = QtWidgets.QVBoxLayout(idle)
-        il.setContentsMargins(0, 0, 0, 0)
-        il.setSpacing(6)
         self.save_btn = set_role(QtWidgets.QPushButton("Save song"), "kind", "primary")
         self.save_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.save_btn.clicked.connect(self._save)
-        il.addWidget(self.save_btn)
-        where = QtWidgets.QHBoxLayout()
-        where.setSpacing(8)
-        where.addStretch(1)
+        where = QtWidgets.QHBoxLayout(idle)
+        where.setContentsMargins(0, 0, 0, 0)
+        where.setSpacing(12)
         self.where_label = ElidedLabel("muted", QtCore.Qt.TextElideMode.ElideMiddle)
-        where.addWidget(self.where_label)
+        where.addWidget(self.where_label, 0)
         change_dir = set_role(QtWidgets.QPushButton("Change"), "kind", "link")
         change_dir.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        change_dir.setToolTip("Save songs to another folder")
         change_dir.clicked.connect(self._choose_save_dir)
         where.addWidget(change_dir)
         where.addStretch(1)
-        il.addLayout(where)
+        where.addWidget(self.save_btn)
         self.save_stack.addWidget(idle)
         self._show_save_dir()
 
         running = QtWidgets.QWidget()
-        rl = QtWidgets.QVBoxLayout(running)
-        rl.setContentsMargins(0, 4, 0, 4)
-        rrow = QtWidgets.QHBoxLayout()
+        rl = QtWidgets.QHBoxLayout(running)
+        rl.setContentsMargins(0, 0, 12, 0)
+        rl.setSpacing(16)
         self.save_label = ElidedLabel("", QtCore.Qt.TextElideMode.ElideMiddle)
-        cancel = self.cancel_btn = set_role(QtWidgets.QPushButton("Cancel"), "kind", "link")
-        cancel.clicked.connect(self._cancel_save)
-        rrow.addWidget(self.save_label, 1)
-        rrow.addWidget(cancel)
-        rl.addLayout(rrow)
         self.progress = QtWidgets.QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 1000)
-        rl.addWidget(self.progress)
+        cancel = self.cancel_btn = set_role(QtWidgets.QPushButton("Cancel"), "kind", "link")
+        cancel.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        cancel.clicked.connect(self._cancel_save)
+        rl.addWidget(self.save_label, 3)
+        rl.addWidget(self.progress, 2)
+        rl.addWidget(cancel)
         self.save_stack.addWidget(running)
 
         done = QtWidgets.QWidget()
-        dl = QtWidgets.QVBoxLayout(done)
-        dl.setContentsMargins(0, 0, 0, 0)
-        dl.setSpacing(2)
-        self.done_label = QtWidgets.QLabel()
-        self.done_label.setWordWrap(True)
-        self.done_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        dl.addWidget(self.done_label)
-        drow = QtWidgets.QHBoxLayout()
-        drow.setSpacing(16)
+        dl = QtWidgets.QHBoxLayout(done)
+        dl.setContentsMargins(0, 0, 12, 0)
+        dl.setSpacing(16)
+        self.done_label = ElidedLabel("", QtCore.Qt.TextElideMode.ElideMiddle)
+        dl.addWidget(self.done_label, 1)
         for text, fn in (("Show in folder", self._show_saved), ("Save again", self._save)):
             b = set_role(QtWidgets.QPushButton(text), "kind", "link")
             b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(fn)
-            drow.addWidget(b)
-        drow.addStretch(1)
-        dl.addLayout(drow)
+            dl.addWidget(b)
         self.save_stack.addWidget(done)
         self._saved_path: Path | None = None
-        root.addWidget(self.save_stack)
+        stage.addLayout(column(self.dock))
+        stage.addSpacing(20)
         for b in self.findChildren(QtWidgets.QAbstractButton):       # clicking must not steal Space
             if b.focusPolicy() != QtCore.Qt.FocusPolicy.NoFocus:
                 b.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
@@ -712,10 +726,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _build_sidebar(self) -> QtWidgets.QWidget:
         """The album you're in: every song, the one playing marked. Click one to play it."""
-        self.sidebar = QtWidgets.QFrame(objectName="sidebar")
-        self.sidebar.setFixedWidth(260)
+        self.sidebar = SidePanel()
+        self.sidebar.setFixedWidth(252)
         lay = QtWidgets.QVBoxLayout(self.sidebar)
-        lay.setContentsMargins(14, 22, 10, 14)
+        lay.setContentsMargins(12, 22, 8, 12)
         lay.setSpacing(2)
         self.album_label = ElidedLabel("album")
         self.album_label.setContentsMargins(10, 0, 0, 0)
@@ -732,20 +746,38 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tracks.itemClicked.connect(lambda item: self._pick_track(self.tracks.row(item)))
         self.tracks.itemActivated.connect(lambda item: self._pick_track(self.tracks.row(item)))
         lay.addWidget(self.tracks, 1)
-        foot = QtWidgets.QHBoxLayout()
-        for text, fn in (("Open folder", self._choose_folder), ("", self._toggle_theme), ("About", self._about)):
-            b = set_role(QtWidgets.QPushButton(text), "kind", "link")
-            b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(fn)
-            foot.addWidget(b)
-            if not text:
-                self.theme_btn = b
-            if text != "About":
-                foot.addStretch(1)
-        lay.addLayout(foot)
-        self._label_theme_button()
         self.sidebar.hide()
         return self.sidebar
+
+    def _build_strip(self) -> QtWidgets.QWidget:
+        """The top edge: three quiet things to do on the left, the window's buttons on the right."""
+        strip = QtWidgets.QWidget()
+        strip.setFixedHeight(STRIP)
+        lay = QtWidgets.QHBoxLayout(strip)
+        lay.setContentsMargins(24, 0, 0, 0)
+        lay.setSpacing(4)
+        self.folder_btn = IconButton("folder", "Play a folder (Ctrl+Shift+O)", 32)
+        self.folder_btn.clicked.connect(self._choose_folder)
+        self.theme_btn = IconButton("sun", "Light mode", 32)
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        about = IconButton("info", "About", 32)
+        about.clicked.connect(self._about)
+        for b in (self.folder_btn, self.theme_btn, about):
+            lay.addWidget(b)
+        lay.addStretch(1)
+        self.buttons = WindowButtons(self)
+        lay.addWidget(self.buttons, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        self._label_theme_button()
+        return strip
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        self.paint_glass(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.WindowStateChange and self.buttons is not None:
+            self.buttons.sync()
+            self.place_grips()
 
     def _pick_track(self, row: int) -> None:
         if not 0 <= row < len(self._queue):
@@ -776,7 +808,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mini.setStyleSheet(current_style())
         if self.tray is not None:
             self.tray.menu.setStyleSheet(current_style())
-        _title_bar_dark(self, name == "dark")
+        self.dress(name == "dark")
+        self.mini.dress(name == "dark")
         self._label_theme_button()
         for top in (self, self.mini):
             for w in top.findChildren(QtWidgets.QWidget):
@@ -784,11 +817,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _label_theme_button(self) -> None:
         if hasattr(self, "theme_btn"):
-            self.theme_btn.setText("Dark mode" if self._effective_theme() == "light" else "Light mode")
+            light = self._effective_theme() == "light"
+            self.theme_btn.set_state("moon" if light else "sun", "Dark mode" if light else "Light mode")
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        _title_bar_dark(self, self._effective_theme() == "dark")
+        self.dress(self._effective_theme() == "dark")
 
     def _build_moment_editor(self) -> QtWidgets.QWidget:
         """Timing for the selected moment. Times shown are as heard (after slowing down)."""
@@ -854,16 +888,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _toggle_more(self, on: bool) -> None:
         self.more.setVisible(on)
-        self.more_btn.setArrowType(QtCore.Qt.ArrowType.DownArrow if on else QtCore.Qt.ArrowType.RightArrow)
 
     # --- song state ------------------------------------------------------------------------
     def _set_song_state(self, state: str) -> None:
         self.song_stack.setCurrentWidget(self._pages[state])
         has_song = state == "loaded" or self._audio is not None
         self.controls.setVisible(has_song)       # first launch: one clear starting action
-        self._root.setStretch(0, 0 if has_song else 1)
+        self.card.setMaximumWidth(COLUMN if has_song else 470)
         self._sync_sidebar()
-        self.save_stack.setVisible(has_song)
+        self.dock.setVisible(has_song)
         self.save_btn.setEnabled(has_song)
 
     def _sync_sidebar(self) -> None:
@@ -873,10 +906,12 @@ class MainWindow(QtWidgets.QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "sidebar"):
             self._sync_sidebar()
+        self.place_grips()
 
     def _choose_song(self) -> None:
         dlg = LibraryDialog(self)
         dlg.setStyleSheet(current_style())
+        title_bar_dark(dlg, self._effective_theme() == "dark")
         if dlg.exec() and dlg.chosen:
             self._open(dlg.chosen)
 
@@ -1072,9 +1107,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._listed = (self._queue_folder, *self._queue)
             self.tracks.clear()
             for path in self._queue:
-                # "03 - Song" shows as "Song": the row already has its number.
-                name = re.sub(r"^\s*\d{1,3}\s*[-._)]?\s+", "", Path(path).stem) or Path(path).stem
-                item = QtWidgets.QListWidgetItem(name)
+                item = QtWidgets.QListWidgetItem(self._shown_name(Path(path).stem))
                 tip(item, path)
                 self.tracks.addItem(item)
             name = os.path.basename(self._queue_folder.rstrip("\\/")) or self._queue_folder
@@ -1082,6 +1115,13 @@ class MainWindow(QtWidgets.QMainWindow):
             tip(self.album_label, self._queue_folder)
             self.count_label.setText(f"{len(self._queue)} song{'s' if len(self._queue) != 1 else ''}")
         self._mark_track()
+
+    def _shown_name(self, stem: str) -> str:
+        """"03 - Song" shows as "Song", if the files here are numbered: "7 Rings" on its own is a title."""
+        number = re.compile(r"^\s*\d{1,3}\s*[-._)]?\s+(?=\S)")
+        numbered = sum(bool(number.match(os.path.basename(p))) for p in self._queue)
+        sure = re.match(r"^\s*(0\d+|\d{1,3}\s*[-._)])\s", stem)
+        return number.sub("", stem) if sure or numbered > max(1, len(self._queue) / 2) else stem
 
     def _mark_track(self) -> None:
         if self._listed != (self._queue_folder, *self._queue):
@@ -1099,7 +1139,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._skipped = 0
         self._interrupted = False
         # A word longer than the card still has to wrap somewhere.
-        self.title_label.setText(re.sub(r"(\S{24})(?=\S)", "\\1\u200b", title))
+        self._shown = shown = self._shown_name(title) if title == Path(path).stem else title
+        self.title_label.setText(re.sub(r"(\S{24})(?=\S)", "\\1\u200b", shown))
         self.subtitle.setText(artist or os.path.basename(os.path.dirname(path)) or os.path.basename(path))
         tip(self.subtitle, path)
         self._moment = None
@@ -1323,7 +1364,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # --- floating player, tray, window -----------------------------------------------------
     def _build_sound_menu(self) -> QtWidgets.QMenu:
-        menu = QtWidgets.QMenu("Sound", self)
+        menu = soft_menu(QtWidgets.QMenu("Sound", self))
         group = QtGui.QActionGroup(menu)
         group.setExclusionPolicy(QtGui.QActionGroup.ExclusionPolicy.ExclusiveOptional)
         self._sound_actions = {}
@@ -1345,13 +1386,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _sync_remotes(self, playing: bool, fraction: float) -> None:
         many = len(self._queue) > 1
         if self.tray is not None:
-            state = (self._title, playing, self._following() is not None, many)
+            state = (self._shown, playing, self._following() is not None, many)
             if state != getattr(self, "_tray_state", None):
                 self._tray_state = state
                 self.tray.set_song(*state)
         if self.mini.isVisible():
             m = self.mini
-            if m.title.text() != (label := f"{self._title} · {self._artist}" if self._artist else self._title):
+            if m.title.text() != (label := f"{self._shown} · {self._artist}" if self._artist else self._shown):
                 m.title.setText(label)
             m.play_btn.set_playing(playing)
             m.line.set_fraction(fraction)
@@ -1392,6 +1433,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _about(self) -> None:
         dlg = AboutDialog(self if self.isVisible() else None)
         dlg.setStyleSheet(current_style())
+        title_bar_dark(dlg, self._effective_theme() == "dark")
         dlg.exec()
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
@@ -1475,7 +1517,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._saved_path = path
         folder = pretty_dir(path.parent)
-        self.done_label.setText(f"Saved to {folder}\n{path.name}")
+        self.done_label.setText(f"Saved {path.name}")
+        tip(self.done_label, f"In {folder}")
         self.save_stack.setCurrentIndex(2)
 
     def _on_save_failed(self, msg: str) -> None:
@@ -1517,8 +1560,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def dragEnterEvent(self, e) -> None:  # noqa: N802
         if any(u.isLocalFile() for u in e.mimeData().urls()):
             e.acceptProposedAction()
+            self.card.set_lit(True)
+
+    def dragLeaveEvent(self, e) -> None:  # noqa: N802
+        self.card.set_lit(False)
 
     def dropEvent(self, e) -> None:  # noqa: N802
+        self.card.set_lit(False)
         for u in e.mimeData().urls():
             if u.isLocalFile():
                 self._open(u.toLocalFile())
@@ -1556,6 +1604,7 @@ class MainWindow(QtWidgets.QMainWindow):
             drop = box.addButton("Quit without saving", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
             box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(finish)
+            title_bar_dark(box, C["name"].endswith("dark"))
             box.exec()
             if box.clickedButton() is finish and self.saving():
                 self._quit_after_save = True
@@ -1589,16 +1638,3 @@ class MainWindow(QtWidgets.QMainWindow):
         self.close()
         self.quitting.emit()
 
-
-def _title_bar_dark(window: QtWidgets.QWidget, dark: bool) -> None:
-    """Match the Windows title bar to the theme (it follows the system setting otherwise)."""
-    if not WINDOWS:
-        return
-    try:
-        import ctypes
-
-        value = ctypes.c_int(1 if dark else 0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            ctypes.c_void_p(int(window.winId())), 20, ctypes.byref(value), ctypes.sizeof(value))
-    except (OSError, AttributeError):
-        pass

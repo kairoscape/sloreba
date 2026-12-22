@@ -11,7 +11,9 @@ from __future__ import annotations
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import settings
-from .widgets import C, ElidedLabel, IconButton, PlayButton, SkipButton, set_role
+from .app import NAME
+from .frame import GlassWindow
+from .widgets import C, ElidedLabel, IconButton, PlayButton, SkipButton, played_brush, set_role
 
 
 class _Line(QtWidgets.QWidget):
@@ -36,10 +38,10 @@ class _Line(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         y = self.height() / 2 - 2
-        p.setBrush(QtGui.QColor(C["line"]))
+        p.setBrush(QtGui.QColor(C["groove"]))
         p.drawRoundedRect(QtCore.QRectF(0, y, self.width(), 4), 2, 2)
         if self.fraction > 0:
-            p.setBrush(QtGui.QColor(C["accent"]))
+            p.setBrush(played_brush(self.width()))
             p.drawRoundedRect(QtCore.QRectF(0, y, max(4.0, self.width() * min(1.0, self.fraction)), 4), 2, 2)
 
     def mousePressEvent(self, e) -> None:  # noqa: N802
@@ -47,7 +49,7 @@ class _Line(QtWidgets.QWidget):
         e.accept()
 
 
-class MiniPlayer(QtWidgets.QWidget):
+class MiniPlayer(GlassWindow, QtWidgets.QWidget):
     play_pause = QtCore.Signal()
     next = QtCore.Signal()
     previous = QtCore.Signal()
@@ -55,20 +57,19 @@ class MiniPlayer(QtWidgets.QWidget):
     expand = QtCore.Signal()
 
     def __init__(self, sound_menu: QtWidgets.QMenu) -> None:
-        super().__init__(None, QtCore.Qt.WindowType.Tool | QtCore.Qt.WindowType.FramelessWindowHint
-                         | QtCore.Qt.WindowType.WindowStaysOnTopHint)
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        Flag = QtCore.Qt.WindowType
+        super().__init__(None, Flag.Tool | Flag.CustomizeWindowHint | Flag.WindowTitleHint
+                         | Flag.WindowStaysOnTopHint)
+        self.setWindowTitle(NAME)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
-        self.setFixedSize(380, 124)
+        self.setFixedSize(380, 128)
+        self.set_up_glass(resizable=False)
         self._drag: QtCore.QPoint | None = None
         self._placed = False
+        self.strip = 0                       # all of it moves the window, and Qt does that
 
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        box = QtWidgets.QFrame(objectName="mini")
-        outer.addWidget(box)
-        lay = QtWidgets.QVBoxLayout(box)
-        lay.setContentsMargins(16, 10, 10, 10)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(18, 10, 12, 10)
         lay.setSpacing(4)
 
         top = QtWidgets.QHBoxLayout()
@@ -114,9 +115,14 @@ class MiniPlayer(QtWidgets.QWidget):
         bottom.addWidget(self.time, 0, 2, QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(bottom)
 
+    def paintEvent(self, event) -> None:  # noqa: N802
+        self.paint_glass(event)
+
     # --- place on screen ---------------------------------------------------------------------
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self.dress(C["name"].endswith("dark"))
+        self.setFocus()
         if not self._placed:
             self._placed = True
             self._place()

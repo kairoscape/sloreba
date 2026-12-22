@@ -17,6 +17,7 @@ from .about import log_folder
 from .app import ICON, MAKER, NAME, SLUG, VERSION
 from .main_window import MainWindow
 from .single import NoAnswer, ask_to_quit, become_the_app
+from .widgets import load_font
 
 STILL_BUSY = 3                               # exit code of --quit, known to the installers
 
@@ -54,6 +55,7 @@ def main() -> int:
         return 1
     if listener is None:
         return 0
+    load_font()
     os.chdir(Path.home())                    # not Downloads: programs there must never be picked up
     settings.adopt_old_settings()
     window = MainWindow(open_path=path or None)

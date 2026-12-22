@@ -6,6 +6,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import settings
 from .app import NAME
+from .widgets import soft_menu
 
 
 class Tray(QtCore.QObject):
@@ -21,7 +22,7 @@ class Tray(QtCore.QObject):
     def __init__(self, icon: QtGui.QIcon, sound_menu: QtWidgets.QMenu, parent=None) -> None:
         super().__init__(parent)
         self.icon = QtWidgets.QSystemTrayIcon(icon, self)
-        self.menu = QtWidgets.QMenu()
+        self.menu = soft_menu(QtWidgets.QMenu())
         self._title = self.menu.addAction("Nothing playing")
         self._title.setEnabled(False)
         self.menu.addSeparator()
