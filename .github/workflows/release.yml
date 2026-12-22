@@ -126,7 +126,7 @@ jobs:
             if kill -0 $PID 2>/dev/null; then echo "The old copy still runs"; exit 1; fi
           done
           test ! -e /tmp/h/.local/share/sloreba
-          cat licenses/THIRD_PARTY.md licenses/system/README.md
+          cat _internal/licenses/THIRD_PARTY.md _internal/licenses/system/README.md
 
   draft:
     if: github.ref_type == 'tag'
