@@ -207,15 +207,14 @@ class LibraryDialog(QtWidgets.QDialog):
         row.addWidget(cancel)
         lay.addLayout(row)
 
+        self._dirs = dirs = search_dirs(save_dir())
         if LibraryDialog._cache is not None:
             self._show(LibraryDialog._cache)
-        self._dirs = search_dirs(save_dir())
-        dirs = self._dirs
-        self._worker = run_worker(lambda progress, cancelled: scan_library(dirs), self._on_scanned)
 
-    def _on_scanned(self, songs: list[Song]) -> None:
-        LibraryDialog._cache = songs
-        self._show(songs)
+        def scan(_progress, _cancelled) -> list[Song]:
+            LibraryDialog._cache = songs = scan_library(dirs)          # also when this is closed by then
+            return songs
+        self._worker = run_worker(scan, self._show)
 
     def _show(self, songs: list[Song]) -> None:
         current = self.list.currentItem().data(QtCore.Qt.ItemDataRole.UserRole) if self.list.currentItem() else None
@@ -1356,7 +1355,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     # --- transport -------------------------------------------------------------------------
     def _toggle_play(self) -> None:
         if self._target is not None:                         # still being opened: play it then, or not
-            self._start_when_ready = not self._start_when_ready
+            if self._audio is not None:                      # (the first song: nothing would show it)
+                self._start_when_ready = not self._start_when_ready
         elif self._audio is not None:
             self._device_notice(self.player.toggle())
         self._tick()
@@ -1670,7 +1670,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             run(box)
             if box.clickedButton() is finish and self.saving():
                 self._quit_after_save = True
-                self.player.pause()
+                self._stop()
                 self.hide()
                 return
             if box.clickedButton() not in (finish, drop):

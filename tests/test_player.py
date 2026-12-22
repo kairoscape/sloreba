@@ -107,6 +107,9 @@ class PlayerTest(unittest.TestCase):
         self.assertFalse(p.is_playing)
         p.seek(0.5)
         self.assertTrue(p.is_playing)
+        p.play()                                             # at once, before the jump was made
+        self.filled(lambda q: len(q) > 2)
+        self.assertGreater(p._queue[-1][1] / 44100, 0.5)
         p.pause()                                            # but a song that stopped stays stopped
         p.seek(0.2)
         self.assertFalse(p.is_playing)

@@ -173,14 +173,14 @@ class Player:
             target = float(np.clip(fraction, 0, 1)) * self._audio.shape[1]
             if self.ended:                          # it ended a moment ago and nobody has noticed yet:
                 self._playing = True                # then it hasn't stopped
-            self.ended = False
+            self.ended = self._over = False
             self._jumps += 1
             if self._playing:
                 self._pending_seek = target
             else:                                   # silent: just jump
                 self._queue.clear()
                 self._reader = Reader(self._audio, self._sr, self._params, target)
-                self._ringing, self._over = None, False
+                self._ringing = None
                 self._pending_seek = None
             self._position = target
             self._cond.notify()

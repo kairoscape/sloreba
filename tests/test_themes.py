@@ -265,6 +265,14 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(after, by_hand | {"name": "Yours", "accent": "#00FF00", "dark": {"note": "x"},
                                            "light": {"background": "#FFF0F0", "text": "#111111"}})
 
+    def test_the_spots_show_what_the_theme_wears(self):
+        theme = save("Short", {"accent": "#FF0000"})
+        self.w._keep_theme(theme)
+        editor = ThemeEditor(self.d, theme, False, self.d._try)
+        self.addCleanup(editor.deleteLater)
+        editor.spots["accent"]._take("#00ff00")
+        self.assertEqual((editor.spots["accent2"].color, editor._all()), ("#00FF00", {"accent": "#00FF00"}))
+
     def test_enter_presses_the_button_that_has_the_focus(self):
         editor = ThemeEditor(self.d, self.w.theme, True, self.d._try)
         self.addCleanup(editor.deleteLater)

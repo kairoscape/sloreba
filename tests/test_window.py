@@ -125,6 +125,32 @@ class WindowTest(unittest.TestCase):
                     self.assertTrue(pump(lambda: w._target is None))
                 self.assertEqual((w._path, w.player.is_playing), (songs[2], plays))
 
+    def test_choosing_a_song_works_on_a_computer_without_any(self):
+        from src.main_window import LibraryDialog
+
+        w = self.box.window()
+        with mock.patch.object(LibraryDialog, "_cache", None), \
+                mock.patch.object(main_window, "scan_library", lambda dirs: time.sleep(0.1) or []), \
+                mock.patch.object(LibraryDialog, "exec", lambda d: 0):
+            w._choose_song()                                  # closed before the search is over
+            self.assertTrue(pump(lambda: LibraryDialog._cache == [] and not main_window._running))
+            dialog = LibraryDialog(w)
+            self.assertIn("No songs found", dialog.message.text())
+            self.assertTrue(pump(lambda: not main_window._running))
+            dialog.deleteLater()
+
+    def test_space_does_not_cancel_the_first_song(self):
+        path = self.album(n=1)[0]
+        w = self.box.window()
+
+        def slow(path, *more):
+            time.sleep(0.2)
+            return load_audio(path)
+        with mock.patch.object(main_window, "load_audio", slow):
+            w._open(path)
+            w._toggle_play()
+            self.assertTrue(pump(lambda: w.player.is_playing))
+
     def test_a_jump_shows_at_once(self):
         w = self.open(self.album(seconds=240)[0])
         w._toggle_play()

@@ -343,14 +343,10 @@ class ThemeEditor(Dialog):
         self.saved: Theme | None = None
         self._path = None if new else start.path
         self._wear = wear
-        c = start.colors
-        colors = {"accent": c["accent"], "accent2": c.get("accent2", c["accent"]),
-                  "background": c.get("background", start.palette(False)["canvas_top"])}
         # Someone may have set more in their file by hand, for dark or light alone too. That stays, but
         # a colour picked here goes for both.
-        self._start = colors if new else c
-        if not new:
-            colors |= {k: v for k, v in c.get("light" if C["light"] else "dark", {}).items() if k in colors}
+        plain_colors = {k: v for k, v in start.colors.items() if k not in ("dark", "light")}
+        self._start = self._spots(Theme(start.id, "", plain_colors), False) if new else start.colors
         self._picked: dict[str, str] = {}
         self._settled: dict[str, str] = {}
 
@@ -367,7 +363,6 @@ class ThemeEditor(Dialog):
         for key, text in self.PARTS:
             part = QtWidgets.QVBoxLayout()
             spot = self.spots[key] = ColorButton(text)
-            spot.set_color(colors[key])
             spot.picked.connect(lambda color, k=key: self._set(k, color))
             spot.settled.connect(self._settle)
             part.addWidget(spot, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
@@ -412,8 +407,18 @@ class ThemeEditor(Dialog):
         self._show()
 
     def _show(self) -> None:
-        self._wear(Theme("trying", "", self._all()))
+        trying = Theme("trying", "", self._all())
+        self._wear(trying)
         self.dress()
+        for key, color in self._spots(trying, C["light"]).items():      # one can follow from another
+            self.spots[key].set_color(color)
+
+    @staticmethod
+    def _spots(theme: Theme, light: bool) -> dict[str, str]:
+        """The three colours as this theme has them, also where its file leaves them out."""
+        c = theme.colors | theme.colors.get("light" if light else "dark", {})
+        return {"accent": c["accent"], "accent2": c.get("accent2", c["accent"]),
+                "background": c.get("background") or theme.palette(False)["canvas_top"]}
 
     def _save(self) -> None:
         try:
