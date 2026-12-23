@@ -629,6 +629,19 @@ class TrackList(QtWidgets.QListWidget):
             e.ignore()
 
 
+def loudness(audio: np.ndarray, buckets: int = 480) -> np.ndarray:
+    """How loud each part of the song is, 0 to 1. Part by part: working on a whole song at once takes
+    more memory than the song."""
+    size = audio.shape[1] // buckets
+    if not size:
+        return np.zeros(0)
+    out = np.empty(buckets, np.float32)
+    for i in range(buckets):
+        part = np.abs(audio[:, i * size:(i + 1) * size]).max(axis=0)
+        out[i] = np.sqrt(np.square(part, out=part).mean())
+    return out / (out.max() or 1.0)
+
+
 class Waveform(QtWidgets.QWidget):
     """Song overview with a playhead. Click or drag to jump."""
 
@@ -645,17 +658,13 @@ class Waveform(QtWidgets.QWidget):
         self.setAccessibleName("Song position")
 
     def set_bands(self, bands: list[tuple[float, float, str]]) -> None:
-        self._bands, self._drawn = bands, None
-        self.update()
+        if bands != self._bands:                                     # asked on every step of a slider
+            self._bands, self._drawn = bands, None
+            self.update()
 
-    def set_audio(self, audio: np.ndarray | None, buckets: int = 480) -> None:
-        if audio is None or audio.shape[1] < buckets:
-            self._peaks = np.zeros(0)
-        else:
-            mono = np.abs(audio).max(axis=0)
-            usable = (len(mono) // buckets) * buckets
-            rmsv = np.sqrt((mono[:usable].reshape(buckets, -1) ** 2).mean(axis=1))
-            self._peaks = rmsv / (rmsv.max() or 1.0)
+    def set_peaks(self, peaks: np.ndarray) -> None:
+        """What loudness() found."""
+        self._peaks = peaks
         self._drawn = None
         self.update()
 
@@ -680,10 +689,10 @@ class Waveform(QtWidgets.QWidget):
         edges = np.linspace(0, len(self._peaks), n + 1).astype(int)
         levels = np.maximum.reduceat(self._peaks, edges[:-1])
         step, bar = w / n, 2.6
-        bars = QtGui.QPainterPath()
+        bars = []
         for i, v in enumerate(levels):
             bh = max(3.0, (0.08 + 0.92 * float(v) ** 1.25) * h)
-            bars.addRoundedRect(QtCore.QRectF(i * step + (step - bar) / 2, (h - bh) / 2, bar, bh), bar / 2, bar / 2)
+            bars.append(QtCore.QRectF(i * step + (step - bar) / 2, (h - bh) / 2, bar, bh))
         pictures = []
         for brush in (QtGui.QColor(C["wave_rest"]), played_brush(w)):
             picture = QtGui.QPixmap(self.size() * dpr)
@@ -697,7 +706,9 @@ class Waveform(QtWidgets.QWidget):
                 c.setAlpha(38)
                 p.setBrush(c)
                 p.drawRoundedRect(QtCore.QRectF(f0 * w, 0, max(2.0, (f1 - f0) * w), h), 6, 6)
-            p.fillPath(bars, brush)
+            p.setBrush(brush)
+            for r in bars:                                           # one by one: far quicker than as one shape
+                p.drawRoundedRect(r, bar / 2, bar / 2)
             p.end()
             pictures.append(picture)
         return pictures[0], pictures[1]

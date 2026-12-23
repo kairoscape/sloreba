@@ -14,8 +14,10 @@ the source is passed through untouched.
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from . import rubberband as rb_lib
 from .dsp import Params
@@ -27,6 +29,18 @@ _RB_OPTIONS = (
     | rb_lib.PITCH_HIGH_CONSISTENCY
 )
 _SINC_HALF_TAPS = 16
+_SINC_PHASES = 512
+
+
+@lru_cache(maxsize=4)
+def _sinc_table(rate: float) -> np.ndarray:
+    """The low-pass at each 1/512 of a sample. In between it is interpolated: the error is below -110 dB."""
+    cutoff = 0.97 / rate                              # anti-alias when reading faster
+    half = math.ceil(_SINC_HALF_TAPS / cutoff)
+    x = np.arange(-half + 1, half + 1) - np.arange(_SINC_PHASES + 1)[:, None] / _SINC_PHASES
+    win = 0.42 + 0.5 * np.cos(np.pi * x / half) + 0.08 * np.cos(2 * np.pi * x / half)
+    kern = np.sinc(cutoff * x) * win
+    return (kern / kern.sum(axis=1, keepdims=True)).astype(np.float32)
 
 
 def song_times(start: float, end: float, n: int, sr: int) -> np.ndarray:
@@ -49,7 +63,8 @@ class Reader:
         self.sr = sr
         self.n = audio.shape[1]
         self.topology = topology(params)
-        self._read_pos = float(min(max(start, 0.0), self.n))  # next source frame to read
+        # Next source frame to read. A whole one: from in between, every frame would need resampling.
+        self._read_pos = float(round(min(max(start, 0.0), self.n)))
         self.position = self._read_pos                         # source frame now coming out
         self.done = False
         self._src_done = False
@@ -92,22 +107,20 @@ class Reader:
     def _sinc(self, pos: float, rate: float, n: int) -> np.ndarray:
         if n == 0:
             return np.zeros((2, 0), np.float32)
-        cutoff = min(1.0, 1.0 / rate) * 0.97          # anti-alias when reading faster
-        half = int(math.ceil(_SINC_HALF_TAPS / cutoff))
+        table = _sinc_table(max(rate, 1.0))
+        half = table.shape[1] // 2
         t = pos + rate * np.arange(n)
         i0 = np.floor(t).astype(np.int64)
-        frac = t - i0
-        k = np.arange(-half + 1, half + 1)
+        at = (t - i0) * _SINC_PHASES
+        row = at.astype(np.int64)
         lo = int(i0[0]) - half + 1
         hi = int(i0[-1]) + half + 1
         seg = self.audio[:, max(lo, 0):min(hi, self.n)]
         seg = np.pad(seg, ((0, 0), (max(0, -lo), max(0, hi - self.n))))
-        x = k[None, :] - frac[:, None]                     # (n, taps)
-        win = 0.42 + 0.5 * np.cos(np.pi * x / half) + 0.08 * np.cos(2 * np.pi * x / half)
-        kern = cutoff * np.sinc(cutoff * x) * win
-        kern /= kern.sum(axis=1, keepdims=True)
-        idx = (i0 - lo)[:, None] + k[None, :]
-        return np.einsum("cnt,nt->cn", seg[:, idx], kern).astype(np.float32)
+        kern = table[row]                                  # (n, taps)
+        kern += (table[row + 1] - kern) * (at - row).astype(np.float32)[:, None]
+        near = sliding_window_view(seg, 2 * half, axis=1)[:, i0 - i0[0]]
+        return np.einsum("cnt,nt->cn", near, kern)
 
     # --- stage 2: Rubber Band, then hand out blocks ----------------------------------------
     def pull(self, n: int) -> np.ndarray:

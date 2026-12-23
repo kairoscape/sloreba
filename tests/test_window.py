@@ -11,11 +11,13 @@ import unittest
 import weakref
 from unittest import mock
 
+import numpy as np
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src import main_window, settings
 from src.audio_io import load_audio
-from src.widgets import load_font
+from src.dsp import Moment
+from src.widgets import loudness, load_font
 
 from .fakes import Sandbox, pump, song
 
@@ -239,12 +241,42 @@ class WindowTest(unittest.TestCase):
         settings.put("play/repeat", "all")
         self.assertTrue(pump(lambda: w._title == "1 A1"))
 
+    def test_a_big_folder_opens_at_once(self):
+        w = self.open(self.album(n=1)[0])
+        songs = [f"{i:03d} - Song {i}.mp3" for i in range(3000)]
+        before = time.process_time()
+        w._set_queue(songs, "Big")
+        self.assertLess(time.process_time() - before, 2.0)               # it was half a minute
+        self.assertEqual(w.tracks.item(7).text(), "Song 7")
+        w._set_queue(["7 Rings.mp3", "Other.mp3", "More.mp3"], "Not numbered")
+        self.assertEqual(w.tracks.item(0).text(), "7 Rings")
+
+    # --- waveform ------------------------------------------------------------------------------------
+    def test_a_slider_does_not_redraw_the_waveform(self):
+        w = self.open(self.album(n=1, seconds=40)[0])
+        w.show()
+        self.assertTrue(pump(lambda: w.wave._drawn is not None))
+        with mock.patch.object(w.wave, "_draw", side_effect=w.wave._draw) as draw:
+            for bass in (0.1, 0.2, 0.3):
+                w._set(bass=bass)
+                pump(seconds=0.1)
+            draw.assert_not_called()
+            w._set_moments((Moment("underwater", 1.0, 2.0),))            # this one does show in it
+            self.assertTrue(pump(lambda: draw.called))
+
+    def test_loudness_is_measured_part_by_part_with_the_same_result(self):
+        x = np.random.default_rng(3).normal(0, 0.2, (2, 480 * 700 + 123)).astype(np.float32)
+        whole = np.sqrt((np.abs(x).max(axis=0)[:480 * 700].reshape(480, -1) ** 2).mean(axis=1))
+        np.testing.assert_allclose(loudness(x), whole / whole.max(), rtol=1e-5)
+        self.assertEqual(len(loudness(x[:, :100])), 0)                   # too short for a picture
+        self.assertEqual(loudness(np.zeros((2, 48000), np.float32)).max(), 0)
+
     # --- text from songs -------------------------------------------------------------------------
     def test_song_text_is_never_html_and_never_widens_the_window(self):
         w = self.open(self.album(n=1)[0])
         evil = '<img src="file:///x.png">' + "W" * 200
         before = w._pages["loaded"].minimumSizeHint().width()
-        w._on_loaded((w._path, w._audio, w._sr, (evil, "An artist, " * 40)))
+        w._on_loaded((w._path, w._audio, w._sr, (evil, "An artist, " * 40), loudness(w._audio)))
         self.assertEqual(w.title_label.textFormat(), QtCore.Qt.TextFormat.PlainText)
         self.assertLessEqual(w._pages["loaded"].minimumSizeHint().width(), before)
 

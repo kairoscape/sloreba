@@ -10,7 +10,9 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from . import one_thread  # noqa: F401, I001 - first: it decides how numpy loads
+
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from . import settings, themes, updates
 from .about import log_folder

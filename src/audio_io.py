@@ -453,27 +453,32 @@ def render(
     """The whole song through the same chain as live playback. None if cancelled."""
     reader = Reader(audio, sr, p, 0)
     fx = FxChain(sr, p)
-    chunks = []
+    # Let the reverb ring out, plus the limiter's lookahead.
+    tail_len = fx.latency + (int(sr * 2.5) if p.reverb > 0 else 0)
+    song = _Growing(int(audio.shape[1] / p.speed) + tail_len + 2 * block)
     while not reader.done:
         if cancelled():
             return None
         start = reader.position
         y = reader.pull(block)
-        chunks.append(fx.process(y, song_times(start, reader.position, block, sr) if p.moments else None))
+        song.add(fx.process(y, song_times(start, reader.position, block, sr) if p.moments else None))
         if progress:
             progress(reader.position / max(1, audio.shape[1]))
-    # Let the reverb ring out, plus the limiter's lookahead.
-    tail_len = fx.latency + (int(sr * 2.5) if p.reverb > 0 else 0)
-    chunks.append(fx.process(np.zeros((2, tail_len), np.float32)))
-    out = np.concatenate(chunks, axis=1)[:, fx.latency:]
+    song.add(fx.process(np.zeros((2, tail_len), np.float32)))
+    out = song.done()[:, fx.latency:]
 
-    # Trim trailing silence (the zero padding after the end, quiet reverb tail).
-    loud = np.nonzero(np.abs(out).max(axis=0) > 10 ** (-70 / 20))[0]
-    out = out[:, : (loud[-1] + 1 if len(loud) else 0)]
+    # Trim trailing silence (the zero padding after the end, quiet reverb tail). Piece by piece: the
+    # whole song at once would need its memory all over again.
+    end, peak, step = 0, 0.0, 1 << 16
+    for i in range(0, out.shape[1], step):
+        level = np.abs(out[:, i:i + step]).max(axis=0)
+        loud = np.flatnonzero(level > 10 ** (-70 / 20))
+        if len(loud):
+            end, peak = i + int(loud[-1]) + 1, max(peak, float(level[loud].max()))
+    out = out[:, :end]
 
     # Bring it up to full loudness: the live chain leaves headroom so the limiter rarely
     # works; offline we know the true peak, so a plain gain restores level without distortion.
-    peak = float(np.abs(out).max()) if out.size else 0.0
     if peak > 0:
         out *= min(EXPORT_PEAK / peak, MAX_EXPORT_GAIN)
     return out

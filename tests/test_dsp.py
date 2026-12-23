@@ -147,6 +147,28 @@ class ReaderTest(unittest.TestCase):
         snr = 10 * math.log10(np.sum(y[0] ** 2) / np.sum(resid ** 2))
         self.assertGreater(snr, 70)
 
+    def test_a_jump_between_two_frames_is_still_bit_exact(self):
+        # A click on the waveform rarely lands on a whole frame. The rest of the song must not pay for that.
+        x = np.random.default_rng(1).normal(0, 0.1, (2, SR)).astype(np.float32)
+        r = Reader(x, SR, Params(), start=1000.37)
+        np.testing.assert_array_equal(r.pull(4096), x[:, 1000:5096])
+
+    def test_the_filter_table_matches_the_real_filter(self):
+        rng = np.random.default_rng(2)
+        x = rng.normal(0, 0.1, (2, 8000)).astype(np.float32)
+        for rate in (0.5, 0.85, 1.3, 2.0):
+            y = Reader(x, SR, Params(speed=rate, keep_pitch=False), start=3000).pull(512)
+            t = 3000 + rate * np.arange(512)
+            cutoff = 0.97 * min(1.0, 1.0 / rate)
+            half = math.ceil(16 / cutoff)
+            at = np.floor(t).astype(int)[:, None] + np.arange(-half + 1, half + 1)
+            d = at - t[:, None]
+            kern = np.sinc(cutoff * d) * (0.42 + 0.5 * np.cos(np.pi * d / half) + 0.08 * np.cos(2 * np.pi * d / half))
+            kern /= kern.sum(axis=1, keepdims=True)
+            want = np.einsum("cnt,nt->cn", x[:, at], kern)
+            error = 20 * math.log10(np.sqrt(np.mean((y - want) ** 2) / np.mean(want ** 2)))
+            self.assertLess(error, -110, f"at {rate}x")
+
     def test_position_tracks_source(self):
         x = sine(440, 0.5, 2.0)
         r = Reader(x, SR, Params(speed=0.5), start=SR)
@@ -193,6 +215,26 @@ class ExportTest(unittest.TestCase):
         y = render(x, SR, Params(speed=0.85, reverb=0.4, bass=0.5))
         self.assertAlmostEqual(float(np.abs(y).max()), EXPORT_PEAK, places=4)
         self.assertGreater(y.shape[1], x.shape[1] / 0.85)   # slower + reverb tail
+
+    def test_render_is_what_the_player_plays_only_louder(self):
+        # Longer than the pieces render() measures in, ending in silence that has to go.
+        x = np.concatenate([sine(300, 0.3, 4.0), np.zeros((2, SR), np.float32)], axis=1)
+        live = run_fx(Params(), np.pad(x, ((0, 0), (0, SR))))
+        y = render(x, SR, Params())
+        end = int(np.flatnonzero(np.abs(live).max(axis=0) > 10 ** (-70 / 20))[-1]) + 1
+        self.assertEqual(y.shape[1], end)
+        gain = EXPORT_PEAK / float(np.abs(live).max())
+        np.testing.assert_allclose(y, live[:, :end] * gain, atol=1e-5)
+
+    def test_a_damaged_sample_does_not_make_the_saved_song_too_loud(self):
+        # Quiet, then loud, then a sample that isn't a number, shortly after it got loud.
+        x = np.concatenate([sine(300, 0.02, 2.0), sine(300, 0.8, 2.0)], axis=1)
+        x[:, int(SR * 2.5)] = np.nan
+        y = render(x, SR, Params())
+        self.assertAlmostEqual(float(np.nanmax(np.abs(y))), EXPORT_PEAK, places=3)
+
+    def test_saving_silence_gives_an_empty_song(self):
+        self.assertEqual(render(np.zeros((2, SR), np.float32), SR, Params()).shape, (2, 0))
 
     def test_export_name(self):
         name = export_name('  Mr. Brightside / live  ', Params(speed=0.85, reverb=0.4, bass=0.3))

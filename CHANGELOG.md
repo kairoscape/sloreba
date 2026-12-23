@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.1 (2026-12-23)
+
+Lighter and faster. The sound is the same.
+
+- **Big folders open at once.** A folder with 1,000 songs froze the window for seconds.
+- **Jumping within a song costs nothing extra.** Until now, playing at normal speed took more of the processor after a
+  jump, until the song ended, and the very highest tones came out a little quieter.
+- **Smooth sliders.** Dragging one no longer redraws the whole waveform at every step.
+- **Quicker from one song to the next.** The waveform is prepared while the song loads.
+- **Slowing down without *Keep original pitch*** takes about a quarter of the processor time it did.
+- **Saving a song** needs about a third of the memory.
+- **At the start** Sloreba sets aside about 240 MB less memory.
+
 ## 0.11.0 (2026-12-23)
 
 - **News of new versions.** Sloreba asks once whether you want it; you can change that in Settings, where there is

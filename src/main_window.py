@@ -55,10 +55,12 @@ from .tray import Tray
 from .updates import UpdateLine, Updates
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
-    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, plain, run, set_role,
+    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, loudness, plain, run,
+    set_role,
     set_theme, soft_menu, tip,
 )
 
+TRACK_NUMBER = re.compile(r"^\s*\d{1,3}\s*[-._)]?\s+(?=\S)")       # "03 - " before a song's name
 NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
 SIDEBAR_FROM = 760             # window width from which the album list fits
 COLUMN = 860                   # on a wide window the player stays this wide, in the middle
@@ -353,6 +355,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         # ahead of time so it starts without a gap.
         self._queue: list[str] = []
         self._queue_folder = ""
+        self._numbered = False                       # most file names in it start with a track number
         self._index = -1
         self._order: list[int] = []                  # shuffled play order; empty when shuffle is off
         self._target: tuple[str, int] | None = None  # the song wanted now (see _play_at), while decoding
@@ -990,6 +993,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     def _set_queue(self, songs: list[str], folder: str) -> None:
         self._queue, self._queue_folder, self._index = songs, folder, -1
+        numbered = sum(bool(TRACK_NUMBER.match(os.path.basename(p))) for p in songs)
+        self._numbered = numbered > max(1, len(songs) / 2)
         self._prefetched = None
         self._skipped = 0
         self._reshuffle()
@@ -1026,7 +1031,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         def job(progress, cancelled):
             if ahead and not worth_preparing(path):
                 return None
-            return (path, *load_audio(path), read_tags(path))
+            audio, sr = load_audio(path)
+            return path, audio, sr, read_tags(path), loudness(audio)
 
         run_worker(job, lambda result: self._decoded(path, result), lambda msg: self._decoded(path, None, msg))
 
@@ -1156,10 +1162,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     def _shown_name(self, stem: str) -> str:
         """"03 - Song" shows as "Song", if the files here are numbered: "7 Rings" on its own is a title."""
-        number = re.compile(r"^\s*\d{1,3}\s*[-._)]?\s+(?=\S)")
-        numbered = sum(bool(number.match(os.path.basename(p))) for p in self._queue)
         sure = re.match(r"^\s*(0\d+|\d{1,3}\s*[-._)])\s", stem)
-        return number.sub("", stem) if sure or numbered > max(1, len(self._queue) / 2) else stem
+        return TRACK_NUMBER.sub("", stem) if sure or self._numbered else stem
 
     def _mark_track(self) -> None:
         if self._listed != (self._queue_folder, *self._queue):
@@ -1171,7 +1175,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self.tracks.scrollToItem(self.tracks.item(self._index))
 
     def _on_loaded(self, result) -> None:
-        path, audio, sr, (title, artist) = result
+        path, audio, sr, (title, artist), peaks = result
         self._audio, self._sr = audio, sr
         self._path, self._title, self._artist = path, title, artist
         self._skipped = 0
@@ -1185,7 +1189,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.params = replace(self.params, moments=())     # moments belong to a song; the sound carries on
         self.player.set_params(self.params)
         self.player.load(audio, sr)
-        self.wave.set_audio(audio)
+        self.wave.set_peaks(peaks)
         self._sync_controls()
         if not self.saving():
             self.save_stack.setCurrentIndex(0)
