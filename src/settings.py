@@ -54,6 +54,10 @@ _SIMPLE = {
     "window/tray_explained": False,
     "window/size": "",                  # "900x800"
     "window/mini_position": "",         # "x,y"
+    "updates/check": "ask",             # "ask" until answered, then "on" or "off"
+    "updates/last": "",                 # when GitHub last answered, in seconds since 1970
+    "updates/found": "",                # the newest version it told us about
+    "updates/skipped": "",              # a version not to mention again
 }
 
 

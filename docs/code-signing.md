@@ -7,4 +7,5 @@ provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundat
 - **Committers, reviewers and approvers:** [kairoscapedev](https://github.com/kairoscapedev). Changes from anyone else
   are reviewed first, and every release is approved by hand.
 - **Privacy:** this program will not transfer any information to other networked systems unless specifically requested
-  by the user or the person installing or operating it.
+  by the user or the person installing or operating it. If you say yes to news of new versions, it asks GitHub once a
+  day for the newest version number (see the [guide](guide.md#new-versions)).

@@ -37,6 +37,16 @@ is needed.
 For more control, add `"dark": {…}` or `"light": {…}` with any of the colours in
 [ice.json](../assets/themes/ice.json).
 
+## New versions
+
+If you say yes, Sloreba asks GitHub once a day for the newest version number. GitHub sees your internet address, as
+with any website; nothing about you or your music is sent. If you say no, Sloreba never goes online. You can change
+this in Settings.
+
+- **Windows:** *Update* downloads the installer, compares it with the checksum GitHub lists, installs it and opens
+  Sloreba again.
+- **Portable zip and Linux:** *Download* opens the download page.
+
 ## Downloads
 
 - There is also a portable zip for Windows, and a `.tar.gz` for Linux: unpack it and run `./install.sh` to add

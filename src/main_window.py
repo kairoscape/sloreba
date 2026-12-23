@@ -52,6 +52,7 @@ from .settings import (
 from .settings_window import SettingsDialog
 from .themes import Theme
 from .tray import Tray
+from .updates import UpdateLine, Updates
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
     SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, plain, run, set_role,
@@ -369,6 +370,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._exporter: Worker | None = None
         self._quit_after_save = False
         self._closing = False
+        self.updates = Updates(self.saving, self)
         self._session_end = float("-inf")            # when the computer last asked to shut down
 
         self._build()
@@ -461,6 +463,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         scroll.setWidget(page)
         scroll.viewport().setAutoFillBackground(False)
         stage.addWidget(scroll, 1)
+        self.update_line = UpdateLine(self.updates)
+        stage.addWidget(self.update_line)
         root = QtWidgets.QVBoxLayout(page)
         root.setContentsMargins(8, 4, 8, 14)
         root.setSpacing(14)
@@ -852,7 +856,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     def _settings(self) -> None:
         run(SettingsDialog(self if self.isVisible() else None, lambda: self.theme, self._apply_theme, self._keep_theme,
-                           self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None))
+                           self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None,
+                           self.updates))
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -1682,6 +1687,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             return
         self._closing = True
         self._ticker.stop()
+        self.updates.stop()
         if self._exporter is not None:
             self._exporter.cancel_requested = True
             self._exporter.wait(5000)

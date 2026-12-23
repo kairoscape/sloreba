@@ -33,7 +33,8 @@ class AboutDialog(QtWidgets.QDialog):
             lay.addWidget(set_role(QtWidgets.QLabel(text), "role", role), 0, center)
         lay.addSpacing(8)
         words = QtWidgets.QLabel(
-            f"{TAGLINE} It works offline and sends nothing anywhere.\n\n"
+            f"{TAGLINE} It works offline. All it ever asks the internet is whether "
+            "there is a new version, if you want that.\n\n"
             "Free software under the GNU GPL, version 3 or later. It uses Qt, Rubber Band, pedalboard "
             "and other open source libraries.")
         words.setWordWrap(True)

@@ -81,6 +81,11 @@ begin
     and (Code = 3);
 end;
 
+function Reopen(): Boolean;
+begin
+  Result := ExpandConstant('{param:reopen|0}') = '1';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if StillBusy() then
@@ -97,3 +102,5 @@ end;
 
 [Run]
 Filename: "{app}\Sloreba.exe"; Description: "Open Sloreba"; Flags: nowait postinstall skipifsilent
+; Updating from inside the app: it was open, so open it again.
+Filename: "{app}\Sloreba.exe"; Flags: nowait skipifnotsilent; Check: Reopen

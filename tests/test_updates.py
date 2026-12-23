@@ -1,0 +1,332 @@
+"""New versions: asking once, the quiet line, and fetching the installer. GitHub is a small server in here."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from PySide6 import QtNetwork, QtWidgets
+
+from src import settings, updates
+from src.settings_window import SettingsDialog
+
+from .fakes import Sandbox, pump
+
+START = updates._start                        # the real one: the tests below replace it
+SETUP = b"MZ pretend installer " * 20000
+
+
+class GitHub(ThreadingHTTPServer):
+    """What the next version is, and every request it got."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), Answer)
+        self.version, self.setup, self.digest = "99.1.0", SETUP, hashlib.sha256(SETUP).hexdigest()
+        self.answer: bytes | None = None
+        self.asked: list = []
+        self.hold = threading.Event()
+        self.hold.set()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def address(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}"
+
+
+class Answer(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802
+        hub = self.server
+        hub.asked.append((self.path, dict(self.headers)))
+        if self.path == "/latest":
+            name = f"Sloreba-Setup-{hub.version}.exe"
+            body = hub.answer if hub.answer is not None else json.dumps({"tag_name": f"v{hub.version}", "assets": [
+                {"name": "SHA256SUMS.txt", "size": 3, "digest": "sha256:" + "0" * 64},
+                {"name": name, "size": len(SETUP), "digest": f"sha256:{hub.digest}"}]}).encode()
+        elif self.path == f"/file/{hub.version}":
+            body = hub.setup
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body[:1000])
+            hub.hold.wait(10)
+            self.wfile.write(body[1000:])
+        except OSError:
+            pass                                             # cancelled
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+class UpdatesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.box = Sandbox().__enter__()
+        self.addCleanup(self.box.__exit__, None, None, None)
+        self.hub = GitHub()
+        self.addCleanup(self.hub.server_close)
+        self.addCleanup(self.hub.shutdown)
+        self.addCleanup(self.hub.hold.set)
+        self.started: list[Path] = []
+        self.pages: list[bool] = []
+        self.folder = self.box.dir / "update"
+        self.on_windows = True
+        for name, value in {
+            "LATEST": self.hub.address + "/latest", "FILE": self.hub.address + "/file/{0}", "SOON": 0,
+            "_folder": lambda: self.folder, "can_install": lambda: self.on_windows,
+            "_start": lambda path: self.started.append((path, path.read_bytes())),
+            "open_page": lambda: self.pages.append(True),
+        }.items():
+            p = mock.patch.object(updates, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def window(self, answer: str = "on"):
+        if answer:
+            settings.put("updates/check", answer)
+        return self.box.window()
+
+    def found(self):
+        w = self.window()
+        self.assertTrue(pump(lambda: w.updates.state == "found"), w.updates.state)
+        return w
+
+    # --- asking ------------------------------------------------------------------------------
+    def test_versions(self):
+        for version, than, expected in (
+            ("0.10.3", "0.10.2", True), ("0.10.10", "0.10.9", True), ("1.0.0", "0.99.99", True),
+            ("v0.11.0", "0.10.2", True),
+            ("0.10.2", "0.10.2", False), ("0.9.9", "0.10.2", False), ("", "0.10.2", False),
+            ("1.0.0-beta", "0.10.2", False), ("<b>9.9.9</b>", "0.10.2", False), ("9.9.9\n", "0.10.2", False),
+        ):
+            with self.subTest(version):
+                self.assertEqual(updates.newer(version, than), expected)
+
+    def test_nothing_is_sent_before_a_yes(self):
+        w = self.window(answer="")
+        pump(seconds=0.3)
+        self.assertEqual(self.hub.asked, [])
+        self.assertEqual(w.update_line.yes.text(), "Yes")
+        self.assertTrue(w.update_line.isVisible())
+        w.update_line.no.click()
+        pump(seconds=0.2)
+        self.assertEqual(self.hub.asked, [])
+        self.assertFalse(w.update_line.isVisible())
+        again = self.box.window()                            # it never asks twice
+        pump(seconds=0.2)
+        self.assertFalse(again.update_line.isVisible())
+        self.assertEqual(self.hub.asked, [])
+
+    def test_yes_looks_at_once_and_says_nothing_about_you(self):
+        w = self.window(answer="")
+        w.update_line.yes.click()
+        self.assertTrue(pump(lambda: w.updates.state == "found"))
+        self.assertIn("99.1.0", w.update_line.text.text())
+        (path, headers), = self.hub.asked
+        self.assertEqual(path, "/latest")
+        self.assertEqual({k.lower() for k in headers} - {"host", "connection", "accept-encoding"},
+                         {"user-agent", "accept-language"})
+        self.assertEqual((headers["User-Agent"], headers["Accept-Language"]), ("Sloreba", "en"))
+
+    def test_once_a_day(self):
+        settings.put("updates/last", str(int(time.time()) - 3600))
+        self.window()
+        pump(seconds=0.3)
+        self.assertEqual(self.hub.asked, [])
+        for last in (time.time() - 25 * 3600, time.time() + 99999, "rubbish"):       # late, a wrong clock, broken
+            settings.put("updates/last", str(last))
+            self.window()
+            self.assertTrue(pump(lambda: self.hub.asked), last)
+            self.assertTrue(pump(lambda: settings.get("updates/last") != str(last)), last)       # its answer is in
+            self.hub.asked.clear()
+
+    def test_still_there_after_a_restart_until_skipped(self):
+        w = self.found()
+        self.assertTrue(self.window().update_line.isVisible())
+        w.update_line.no.click()
+        self.assertFalse(w.update_line.isVisible())
+        self.assertFalse(self.window().update_line.isVisible())
+        self.hub.version = "99.2.0"
+        settings.put("updates/last", "")
+        later = self.window()
+        self.assertTrue(pump(lambda: later.updates.state == "found"))        # the one after that shows again
+        self.assertIn("99.2.0", later.update_line.text.text())
+
+    def test_nothing_new_or_no_sense_or_no_answer_stays_quiet(self):
+        good = {"tag_name": "v99.1.0", "assets": []}
+        for answer in (None, b"", b"<html>", b"[]", b"{}",
+                       b'{"tag_name": 5}', json.dumps(good | {"tag_name": "nine"}).encode()):
+            with self.subTest(answer):
+                settings.put("updates/last", "")
+                self.hub.asked.clear()
+                self.hub.version, self.hub.answer = updates.VERSION, answer
+                w = self.window()
+                self.assertTrue(pump(lambda: self.hub.asked))
+                pump(seconds=0.1)
+                self.assertFalse(w.update_line.isVisible())
+
+    def test_a_slow_search_for_a_proxy_does_not_hold_up_the_window(self):
+        here, wait = threading.current_thread(), threading.Event()
+        self.addCleanup(wait.set)
+        threads = []
+
+        def slow(_query):
+            threads.append(threading.current_thread())
+            wait.wait(10)
+            return [QtNetwork.QNetworkProxy(QtNetwork.QNetworkProxy.ProxyType.NoProxy)]
+        with mock.patch.object(QtNetwork.QNetworkProxyFactory, "systemProxyForQuery", slow):
+            w = self.window()
+            self.assertTrue(pump(lambda: threads))
+            self.assertIsNot(threads[0], here)
+            w.updates.update()
+            w.updates.cancel()                               # cancelled while it still searches
+            asked = len(self.hub.asked)
+            wait.set()
+            pump(seconds=0.3)
+            self.assertEqual((len(self.hub.asked), asked), (0, 0))
+
+    # --- installing --------------------------------------------------------------------------
+    def test_update_fetches_checks_and_starts_the_installer(self):
+        w = self.found()
+        w.update_line.yes.click()
+        self.assertTrue(pump(lambda: self.started))
+        (path, content), = self.started
+        self.assertEqual((path.name, content), ("Sloreba-Setup-99.1.0.exe", SETUP))
+        self.assertEqual(w.updates.state, "installing")
+        w.shut_down()
+        self.assertTrue(path.exists())                       # the installer runs from there
+
+    def test_the_installer_is_told_to_open_the_app_again(self):
+        if sys.platform != "win32":
+            self.skipTest("Windows only")
+        with mock.patch("subprocess.Popen") as popen:
+            START(self.box.dir / "Setup.exe")
+        (command,), how = popen.call_args
+        self.assertEqual(command, [str(self.box.dir / "Setup.exe"), "/SILENT", "/NORESTART", "/REOPEN=1"])
+        self.assertEqual(how["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+    def test_a_wrong_file_is_never_started(self):
+        cases = {"changed": SETUP[:-1] + b"!", "short": SETUP[:5000], "long": SETUP + b"more", "empty": b""}
+        for name, setup in cases.items():
+            with self.subTest(name):
+                w = self.found()
+                self.hub.setup = setup
+                w.update_line.yes.click()
+                self.assertTrue(pump(lambda: w.updates.state == "failed"), w.updates.state)
+                self.assertEqual(self.started, [])
+                self.assertFalse(self.folder.exists())
+                w.update_line.yes.click()
+                self.assertTrue(self.pages.pop())
+                w.update_line.no.click()
+                self.assertFalse(w.update_line.isVisible())
+
+    def test_a_full_disk_is_said_and_cleaned_up(self):
+        class Full:
+            def write(self, _piece):
+                raise OSError("No space left on device")
+            close = lambda self: self.write(b"")  # noqa: E731
+
+        w = self.found()
+        with mock.patch.object(updates, "open", lambda *_a: Full(), create=True):
+            w.updates.update()
+            self.assertTrue(pump(lambda: w.updates.state == "failed"), w.updates.state)
+        self.assertEqual(self.started, [])
+        self.assertFalse(self.folder.exists())
+
+    def test_no_checksum_no_install(self):
+        w = self.found()
+        self.hub.digest = ""
+        w.updates.update()
+        self.assertTrue(pump(lambda: w.updates.state == "failed"))
+        self.assertEqual([p for p, _h in self.hub.asked if p != "/latest"], [])
+
+    def test_cancel_and_closing_half_way_leave_nothing(self):
+        for leave in ("cancel", "close"):
+            with self.subTest(leave):
+                w = self.found()
+                w.updates.update()
+                self.assertTrue(pump(lambda: self.hub.asked[-1][0] == "/latest"))
+                self.assertTrue(pump(lambda: w.updates.size > 0))
+                self.hub.hold.clear()
+                self.assertTrue(pump(lambda: w.updates.state == "getting"))
+                w.update_line.no.click() if leave == "cancel" else w.shut_down()
+                self.hub.hold.set()
+                pump(seconds=0.2)
+                self.assertEqual(self.started, [])
+                self.assertFalse(self.folder.exists())
+
+    def test_waits_until_a_song_is_saved(self):
+        w = self.found()
+        saving = [True]
+        w.updates._busy = lambda: saving[0]
+        w.update_line.yes.click()
+        self.assertTrue(pump(lambda: w.updates.state == "waiting"))
+        pump(seconds=1.2)
+        self.assertEqual(self.started, [])
+        saving[0] = False
+        self.assertTrue(pump(lambda: self.started))
+
+    def test_elsewhere_it_opens_the_download_page(self):
+        self.on_windows = False
+        w = self.found()
+        self.assertEqual(w.update_line.yes.text(), "Download")
+        w.update_line.yes.click()
+        self.assertEqual((self.pages, w.updates.state), ([True], "found"))
+
+    # --- settings ----------------------------------------------------------------------------
+    def dialog(self, w) -> SettingsDialog:
+        return SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, w._about, None, w.updates)
+
+    def test_the_switch(self):
+        w = self.window(answer="")
+        d = self.dialog(w)
+        self.assertFalse(d.tell.isChecked())
+        d.tell.click()
+        self.assertEqual(settings.get("updates/check"), "on")
+        self.assertTrue(pump(lambda: w.updates.state == "found"))
+        d.tell.click()
+        self.assertEqual((settings.get("updates/check"), w.updates.state), ("off", ""))
+        settings.put("updates/last", "")
+        self.hub.hold.clear()
+        d.tell.click()
+        asked = len(self.hub.asked)
+        self.assertTrue(pump(lambda: len(self.hub.asked) > asked))
+        d.tell.click()                                       # off again before GitHub answered
+        self.hub.hold.set()
+        pump(seconds=0.3)
+        self.assertEqual(w.updates.state, "")
+
+    def test_check_now(self):
+        w = self.window(answer="off")
+        d = self.dialog(w)
+        self.hub.version = updates.VERSION
+        d.check_btn.click()
+        self.assertFalse(d.check_btn.isEnabled())
+        self.assertTrue(pump(d.check_btn.isEnabled))
+        self.assertEqual(d.check_btn.text(), "This is the newest version")
+        self.hub.answer = b"oops"
+        d.check_btn.click()
+        self.assertTrue(pump(d.check_btn.isEnabled))
+        self.assertIn("Try again", d.check_btn.text())
+        self.hub.answer, self.hub.version = None, "99.1.0"
+        d.check_btn.click()
+        self.assertTrue(pump(d.check_btn.isEnabled))
+        self.assertEqual(d.check_btn.text(), "Get 99.1.0")
+        d.check_btn.click()
+        self.assertEqual(d.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        self.assertTrue(pump(lambda: self.started))
+
+
+if __name__ == "__main__":
+    unittest.main()

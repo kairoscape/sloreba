@@ -71,10 +71,14 @@ jobs:
             $running
           }
           $running = Open-Sloreba
-          $p = Start-Process "dist\Sloreba-Setup-$env:V.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          # The way the app updates itself (src/updates.py): it must be open again afterwards.
+          $p = Start-Process "dist\Sloreba-Setup-$env:V.exe" '/SILENT', '/NORESTART', '/REOPEN=1' -PassThru
+          if (-not $p.WaitForExit(180000)) { throw 'The update never finished' }
           if ($p.ExitCode -ne 0) { throw "Updating while it is open failed ($($p.ExitCode))" }
           if (-not $running.HasExited) { throw 'Updating left the old copy running' }
-          $running = Open-Sloreba
+          Start-Sleep 8
+          $running = Get-Process Sloreba -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $running) { throw 'The app did not open again after updating' }
           Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
           Start-Sleep 3
           if (-not $running.HasExited) { throw 'Uninstalling left the app running' }

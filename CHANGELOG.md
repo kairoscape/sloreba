@@ -1,5 +1,10 @@
 # Changelog
 
+## Next version
+
+- Sloreba can tell you about new versions. It asks once if you want that; you can change it in Settings.
+  On Windows it can also install them for you.
+
 ## 0.10.2 (2026-12-23)
 
 - The copyright line now says Kairoscape. Nothing else changed in the app.

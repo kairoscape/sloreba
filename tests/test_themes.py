@@ -118,7 +118,7 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(len(name), 40)
         self.put("n.json", {"accent": "#123456", "name": "<b>Hi</b>"})
         w = self.box.window()
-        d = SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, lambda: None, None)
+        d = SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, lambda: None, None, w.updates)
         self.assertIn("&lt;b&gt;", d.swatches[-1].toolTip())
 
     def test_save_edit_and_find_again(self):
@@ -145,7 +145,7 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(self.box.__exit__, None, None, None)
         self.w = self.box.window()
         w = self.w
-        self.d = SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, w._about, None)
+        self.d = SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, w._about, None, w.updates)
         self.addCleanup(self.d.deleteLater)
 
     def test_one_click_changes_the_app_and_it_stays(self):

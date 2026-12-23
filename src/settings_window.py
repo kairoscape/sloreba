@@ -3,7 +3,7 @@
 SCREEN CONTRACT
 - JOB: make the app look the way you like.
 - SEE FIRST: the themes, as small pictures of themselves. One click and the whole app wears it.
-- BELOW: light or dark; whether music goes on when the window is closed.
+- BELOW: light or dark; whether music goes on when the window is closed; news of new versions.
 - ON TAP: make your own theme from three colours, or open the folder where themes are kept.
 """
 
@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import settings, themes
 from .frame import title_bar_dark
 from .themes import Theme
+from .updates import Updates
 from .widgets import C, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
 
 HAND = QtCore.Qt.CursorShape.PointingHandCursor
@@ -115,7 +116,7 @@ class SettingsDialog(Dialog):
 
     def __init__(self, parent, current: Callable[[], Theme], wear: Callable[[Theme], None],
                  keep: Callable[[Theme], None], set_mode: Callable[[str], None], about: Callable[[], None],
-                 stay: Callable[[bool], None] | None) -> None:
+                 stay: Callable[[bool], None] | None, updates: Updates) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._current, self._wear, self._keep, self._set_mode = current, wear, keep, set_mode
@@ -176,6 +177,19 @@ class SettingsDialog(Dialog):
             self.stay.setChecked(settings.get("window/close_to_tray"))
             self.stay.toggled.connect(stay)
             lay.addWidget(self.stay)
+        self._updates = updates
+        lay.addSpacing(4 if stay is not None else 12)
+        news = QtWidgets.QHBoxLayout()
+        self.tell = Toggle("Tell me about new versions")
+        self.tell.setChecked(updates.on)
+        self.tell.setToolTip("Asks GitHub once a day. Nothing about you or your music is sent.")
+        self.tell.toggled.connect(updates.set_on)
+        news.addWidget(self.tell)
+        news.addStretch(1)
+        self.check_btn = button("Check now", "link", self._check)
+        news.addWidget(self.check_btn)
+        lay.addLayout(news)
+        updates.looked.connect(self._looked)
         lay.addSpacing(10)
         last = QtWidgets.QHBoxLayout()
         last.addWidget(button("About Sloreba", "link", about))
@@ -190,6 +204,21 @@ class SettingsDialog(Dialog):
         self.fill()
         self.dress()
         done.setFocus()
+
+    def _check(self) -> None:
+        if self.check_btn.property("new"):                   # it says "Get 1.2.3" by now
+            self.accept()
+            self._updates.update()
+            return
+        self.check_btn.setEnabled(False)
+        self.check_btn.setText("Checking…")
+        self._updates.check_now()
+
+    def _looked(self, answer: str) -> None:
+        self.check_btn.setEnabled(True)
+        self.check_btn.setProperty("new", answer == "new")
+        self.check_btn.setText({"new": f"Get {self._updates.version}", "same": "This is the newest version",
+                                "failed": "No answer. Try again"}[answer])
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
