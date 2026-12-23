@@ -1,0 +1,29 @@
+# After publishing: installs an older release on a clean Windows and updates it from inside the app.
+name: Update test
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The older version to start from, such as 0.11.0
+        required: true
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: powershell
+        run: |
+          gh release download "v$env:FROM" -p "Sloreba-Setup-$env:FROM.exe"
+          $latest = (gh release view --json tagName --jq .tagName).TrimStart('v')
+          & tools\try_update.ps1 -Installer "Sloreba-Setup-$env:FROM.exe" -Expect $latest
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: pictures
