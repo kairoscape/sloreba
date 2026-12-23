@@ -135,7 +135,7 @@ class SingleTest(unittest.TestCase):
 
         def slow(socket, ms):                                    # the answer is there before we listen for it
             real(socket, ms)
-            return socket.waitForReadyRead(5000)
+            return socket.bytesAvailable() > 0 or socket.waitForReadyRead(5000)
 
         with mock.patch.object(QtNetwork.QLocalSocket, "waitForBytesWritten", slow):
             start = time.monotonic()

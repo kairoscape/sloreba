@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.10.0 (2026-12-23)
+## 0.10.1 (2026-12-23)
 
-The first version for everyone.
+The first version for everyone. (0.10.0 was not published.)
 
 - New look: one soft window without a title bar. On Windows it takes on the colours of your wallpaper, like glass.
 - Themes: six to choose from in the new Settings window, and a maker for your own. A theme is a small text file,
@@ -12,6 +12,7 @@ The first version for everyone.
 - The window opens in the middle of the screen, and keeps the size you gave it.
 - The reverb rings out at the end of a song, as it does in a saved one.
 - After a minute of silence Sloreba lets go of the speakers, so a laptop can go to sleep.
+- Opening a long M4A takes half the memory it did.
 - The fade time of an effect can be read again.
 
 ## 0.9.1 (2026-12-22)

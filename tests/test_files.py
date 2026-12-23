@@ -46,6 +46,21 @@ class FilesTest(unittest.TestCase):
             with self.assertRaisesRegex(SongError, "ffmpeg"):
                 load_audio(str(self.dir / "x.m4a"))
 
+    def test_a_song_collected_piece_by_piece(self):
+        rng = np.random.default_rng(0)
+        pieces = [rng.standard_normal((2, int(n)), np.float32) for n in rng.integers(1, 30000, 12)]
+        whole = np.concatenate(pieces, axis=1)
+        n = whole.shape[1]
+        for room in (0, 100, n - 1, n, n + 50, 5 * n):       # what the file says can be wrong
+            growing = audio_io._Growing(room)
+            for piece in pieces:
+                growing.add(piece)
+            got = growing.done()
+            self.assertTrue(np.array_equal(got, whole), room)
+            self.assertTrue(got.flags.c_contiguous)
+            held = got if got.base is None else got.base
+            self.assertLess(held.nbytes, 1.2 * whole.nbytes, room)
+
     @unittest.skipUnless(audio_io.can_decode_everything(), "needs PyAV or ffmpeg")
     def test_m4a(self):
         path = self.dir / "a.m4a"

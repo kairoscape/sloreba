@@ -213,7 +213,6 @@ def _av_decode(path: str) -> tuple[np.ndarray, int] | None:
         import av
     except ImportError:
         return None
-    parts = []
     # Local files only: a playlist dressed up as a song must not reach the network.
     with av.open(os.path.abspath(path), options={"protocol_whitelist": "file"}) as c:
         if not c.streams.audio:
@@ -221,10 +220,45 @@ def _av_decode(path: str) -> tuple[np.ndarray, int] | None:
         stream = c.streams.audio[0]
         sr = min(int(stream.rate or 44100), MAX_SR)
         to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=sr)
+        # The file says how long it is, but it can be wrong: no song has less than 1 kB per second.
+        seconds = min((c.duration or 0) / av.time_base, os.path.getsize(path) / 1000)
+        song = _Growing(int((seconds + 1) * sr))
         for frame in _frames(c, stream, av.error.FFmpegError):
-            parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
-        parts += [f.to_ndarray() for f in to_stereo.resample(None)]
-    return (np.concatenate(parts, axis=1), sr) if parts else None
+            for f in to_stereo.resample(frame):
+                song.add(f.to_ndarray())
+        for f in to_stereo.resample(None):
+            song.add(f.to_ndarray())
+    return (song.done(), sr) if song.n else None
+
+
+class _Growing:
+    """Stereo sound collected piece by piece in one place. Joining the pieces at the end would take
+    twice the memory: more than a gigabyte for half an hour."""
+
+    def __init__(self, room: int) -> None:
+        self.n = 0
+        self._room = max(room, 1)
+        self._all = np.empty(2 * self._room, np.float32)            # all of left, then all of right
+
+    def add(self, piece: np.ndarray) -> None:
+        end = self.n + piece.shape[1]
+        if end > self._room:
+            old, had = self._all, self._room
+            self._room = max(end, had + had // 2)
+            self._all = np.empty(2 * self._room, np.float32)
+            for side in (0, 1):
+                self._all[side * self._room:][:self.n] = old[side * had:][:self.n]
+        for side in (0, 1):
+            self._all[side * self._room + self.n:][:piece.shape[1]] = piece[side]
+        self.n = end
+
+    def done(self) -> np.ndarray:
+        n, step = self.n, 1 << 16
+        for i in range(0, n, step):                                 # close the gap between left and right
+            j = min(i + step, n)
+            self._all[n + i:n + j] = self._all[self._room + i:self._room + j].copy()
+        song = self._all[:2 * n].reshape(2, n)
+        return song if n > 0.9 * self._room else song.copy()
 
 
 def _frames(container, stream, broken):
