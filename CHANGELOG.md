@@ -1,9 +1,13 @@
 # Changelog
 
-## Next version
+## 0.11.0 (2026-12-23)
 
-- Sloreba can tell you about new versions. It asks once if you want that; you can change it in Settings.
-  On Windows it can also install them for you.
+- **News of new versions.** Sloreba asks once whether you want it; you can change that in Settings, where there is
+  also a *Check now*. It then asks GitHub once a day, and shows one quiet line when there is a new version.
+- **Update from inside the app (Windows).** *Update* downloads the installer, checks that it arrived undamaged, and
+  waits until you press *Restart Sloreba*. On Linux and in the portable version, *Download* opens the download page.
+- Without your yes, Sloreba still never goes online.
+- The installer can no longer be cancelled half way: that could leave a Sloreba that didn't start.
 
 ## 0.10.2 (2026-12-23)
 

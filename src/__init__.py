@@ -1,3 +1,3 @@
 """Sloreba: slowed, reverb and bass for the songs you already have."""
 
-__version__ = "0.10.2"
+__version__ = "0.11.0"
