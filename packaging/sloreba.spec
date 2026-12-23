@@ -40,7 +40,7 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=binaries,
     datas=[(str(ROOT / "assets"), "assets"), (str(ROOT / "build/licenses"), "licenses"), (str(ROOT / "LICENSE"), "."),
-           (str(ROOT / "CHANGELOG.md"), ".")]             # shown as What's new,
+           (str(ROOT / "CHANGELOG.md"), ".")],            # shown as What's new
     hiddenimports=["av", "PySide6.QtNetwork", "PySide6.QtSvg"],
     runtime_hooks=[] if WINDOWS else [str(ROOT / "packaging/linux_portaudio.py")],
     # Not unittest or pydoc: numpy imports them. On Windows, Windows itself makes the safe connections
