@@ -23,7 +23,7 @@ if WINDOWS:
             StringStruct("CompanyName", "Kairoscape"), StringStruct("ProductName", "Sloreba"),
             StringStruct("FileDescription", "Sloreba"), StringStruct("FileVersion", VERSION),
             StringStruct("ProductVersion", VERSION), StringStruct("OriginalFilename", "Sloreba.exe"),
-            StringStruct("LegalCopyright", "Copyright (C) 2026 Kairoscape Innovations. GPL-3.0-or-later.")])]),
+            StringStruct("LegalCopyright", "Copyright (C) 2026 Kairoscape. GPL-3.0-or-later.")])]),
         VarFileInfo([VarStruct("Translation", [1033, 1200])])])
 
 binaries = [(str(lib), "lib"), (str(lib.with_name("biquads.dll" if WINDOWS else "libbiquads.so")), "lib")]

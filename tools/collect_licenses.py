@@ -247,7 +247,7 @@ def main() -> int:
     table = "\n".join(f"| {a} | {b} | {c} |" for a, b, c in rows)
     (OUT / "THIRD_PARTY.md").write_text(
         "# What Sloreba is built from\n\n"
-        "Sloreba is free software: GPL-3.0-or-later. Copyright (C) 2026 Kairoscape Innovations.\n"
+        "Sloreba is free software: GPL-3.0-or-later. Copyright (C) 2026 Kairoscape.\n"
         "Its source is at https://github.com/kairoscape/sloreba, at the tag of this version.\n\n"
         "It contains these libraries, unmodified. The last column is where to get the exact source.\n"
         "Qt is used under the LGPL: its libraries are separate files here and can be replaced.\n"
