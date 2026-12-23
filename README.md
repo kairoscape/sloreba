@@ -25,7 +25,8 @@
 
 ## More
 
-[Guide](docs/guide.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Guide](docs/guide.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) ·
+[Code signing policy](docs/code-signing.md)
 
 Sloreba comes with no music. Sharing a changed song still needs the rights owner's permission.
 
