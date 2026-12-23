@@ -11,6 +11,7 @@ import sys
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from . import scenes
 from .desktop import desktop
 from .widgets import C, IconButton, draw_icon
 
@@ -141,6 +142,7 @@ class GlassWindow:
     _wash: tuple | None = None               # (what for, tint and light)
     _ground: tuple | None = None             # (what for, the finished background)
     _look_again: QtCore.QTimer | None = None
+    _scene: scenes.Scene | None = None
 
     def set_up_glass(self, resizable: bool = True) -> None:
         self._resizable = resizable              # first of all: Windows asks while the window is made
@@ -192,6 +194,9 @@ class GlassWindow:
         """The blurred desktop, where the window stands on it, under a tint and a soft light. Made once
         for a place and size, then only copied: it costs next to nothing while a song plays."""
         dpr, screen = self.devicePixelRatioF(), self.screen().geometry()
+        if C["scene"]:
+            self._paint_scene(event, dpr, screen.size())
+            return
         behind = desktop.image(C["light"]) if _native() else None
         at = self.mapToGlobal(QtCore.QPoint(0, 0)) if behind is not None else QtCore.QPoint()
         look = (self.size(), dpr, behind is not None, C["key"])
@@ -210,6 +215,28 @@ class GlassWindow:
                 g.drawPixmap(0, 0, self._wash[1])
                 g.end()
             self._ground = (key, ground)
+        self._put(event, dpr)
+
+    def _paint_scene(self, event, dpr: float, screen: QtCore.QSize) -> None:
+        """A theme's own picture instead of the desktop, made once for the whole screen, and what moves on it."""
+        key = (C["key"], dpr, screen.expandedTo(self.size()))
+        if self._ground is None or self._ground[0] != key:
+            self._ground = (key, QtGui.QPixmap.fromImage(scenes.backdrop(C["scene"], key[2], dpr, C)))
+            self._ground[1].setDevicePixelRatio(1)
+        p = self._put(event, dpr)
+        if self._scene is not None and self._scene.key == C["key"]:
+            region = event.region()
+            for card in self.cards():
+                region -= card
+            if not region.isEmpty():
+                p.setClipRegion(region)
+                self._scene.paint(p, region, dpr)
+
+    def cards(self) -> list[QtCore.QRect]:
+        """What lies on the window: nothing moves behind it."""
+        return []
+
+    def _put(self, event, dpr: float) -> QtGui.QPainter:
         p = QtGui.QPainter(self)
         if not _native() and not self.isMaximized():            # no system frame: our own corners
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
@@ -218,9 +245,16 @@ class GlassWindow:
             p.setBrush(brush)
             p.setPen(QtGui.QPen(QtGui.QColor(C["edge"]), 1))
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
-            return
+            return p
+        if C["scene"]:                                          # many small spots: one copy, that Qt keeps to them
+            p.save()
+            p.scale(1 / dpr, 1 / dpr)
+            p.drawPixmap(0, 0, self._ground[1])
+            p.restore()
+            return p
         area = QtCore.QRectF(event.rect())
         p.drawPixmap(area, self._ground[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+        return p
 
     def place_grips(self) -> None:
         for g in self._grips:
@@ -332,7 +366,8 @@ def _grain(light: bool) -> QtGui.QImage:
         pixels = np.repeat(level[..., None], 4, axis=2)         # specks of white, premultiplied
         if light:
             pixels[..., :3] = 0                                 # or of black, on a light window
-        _noise[light] = QtGui.QImage(pixels.tobytes(), 128, 128, 512,
+        data = pixels.tobytes()              # kept until the picture has its own copy
+        _noise[light] = QtGui.QImage(data, 128, 128, 512,
                               QtGui.QImage.Format.Format_ARGB32_Premultiplied).copy()
     return _noise[light]
 

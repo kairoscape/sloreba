@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import places, settings, themes
+from . import cover, places, scenes, settings, themes
 from .about import AboutDialog
 from .app import NAME
 from .audio_io import (
@@ -431,6 +431,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._ticker.setInterval(33)
         self._ticker.timeout.connect(self._tick)
         self._ticker.start()
+        self._film = QtCore.QTimer(self, interval=50)                # a theme's moving background
+        self._film.timeout.connect(self._move_scene)
+        self._moved = self._calm_looked = 0.0
+        self._calm = False
 
         # Keys without Ctrl are in keyPressEvent: there, the control that has focus goes first.
         for keys, fn in (
@@ -825,8 +829,40 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def paintEvent(self, event) -> None:  # noqa: N802
         self.paint_glass(event)
 
+    def cards(self) -> list[QtCore.QRect]:
+        """The sidebar and the cards are frosted glass: nothing moves behind them."""
+        return [QtCore.QRect(w.mapTo(self, QtCore.QPoint(0, 0)), w.size())
+                for w in (self.sidebar, self.card, self.controls, self.dock, self.update_card.card) if w.isVisible()]
+
+    def _move_scene(self) -> None:
+        """The next picture of the moving background."""
+        now = time.monotonic()
+        if now - self._calm_looked > 5:
+            self._calm_looked, self._calm = now, scenes.calm()
+        if not C["scene"] or not self.isVisible() or self.isMinimized():
+            self._film.stop()                        # it starts again with the window or the theme
+            return
+        if self._calm:
+            self._film.setInterval(3000)
+            return
+        self._film.setInterval(scenes.FRAME[C["scene"]] * (1 if self.isActiveWindow() else 2))
+        dt, self._moved = min(now - self._moved, 0.2), now
+        if self._scene is None or self._scene.key != C["key"]:
+            self._scene = scenes.Scene(C["scene"], C)
+        region = self._scene.move(dt, self.width(), self.height(), self.cards())
+        if not region.isEmpty():
+            self.update(region)
+
+    def _wake_scene(self) -> None:
+        if not C["scene"]:
+            self._scene = None
+        elif not self._film.isActive():
+            self._film.start()
+
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.WindowStateChange:
+            self._wake_scene()
         if event.type() == QtCore.QEvent.Type.WindowStateChange and self.buttons is not None:
             self.buttons.sync()
             self.place_grips()
@@ -872,6 +908,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.dress(not C["light"])
         self.mini.dress(not C["light"])
         self._label_theme_button()
+        self._wake_scene()
         for top in (self, self.mini):
             for w in top.findChildren(QtWidgets.QWidget):
                 w.update()                            # hand-drawn parts read the new colours
@@ -907,6 +944,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self.dress(not C["light"])
+        self._wake_scene()
 
     def _build_moment_editor(self) -> QtWidgets.QWidget:
         """Timing for the selected moment. Times shown are as heard (after slowing down)."""
@@ -1267,7 +1305,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             if ahead and not worth_preparing(path):
                 return None
             audio, sr = load_audio(path)
-            return path, compact(path, audio), sr, read_tags(path), loudness(audio)
+            return path, compact(path, audio), sr, read_tags(path), loudness(audio), cover.read(path)
 
         run_worker(job, lambda result: self._decoded(path, result), lambda msg: self._decoded(path, None, msg))
 
@@ -1416,7 +1454,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             item.setData(GONE_ROLE, path in self._missing)
 
     def _on_loaded(self, result) -> None:
-        path, audio, sr, (title, artist), peaks = result
+        path, audio, sr, (title, artist), peaks, picture = result
+        self.card.set_cover(picture)
         self._audio, self._sr = audio, sr
         self._path, self._title, self._artist = path, title, artist
         self._skipped = 0
@@ -1954,6 +1993,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._remember_place()
         self._closing = True
         self._ticker.stop()
+        self._film.stop()
         self.updates.stop()
         if self._exporter is not None:
             self._exporter.cancel_requested = True

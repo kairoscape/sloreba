@@ -62,7 +62,8 @@ def behind_glass(a: np.ndarray, light: bool) -> QtGui.QImage:
     # Its edges go on for half a screen all round, for a window that hangs over the side.
     a = np.pad(a, ((HEIGHT // 2,) * 2, (WIDTH // 2,) * 2, (0, 0)), mode="edge")
     pixels = np.dstack([(a * 255).round().astype(np.uint8), np.full(a.shape[:2], 255, np.uint8)])
-    return QtGui.QImage(pixels.tobytes(), a.shape[1], a.shape[0], a.shape[1] * 4,
+    data = pixels.tobytes()                  # kept until the picture has its own copy
+    return QtGui.QImage(data, a.shape[1], a.shape[0], a.shape[1] * 4,
                         QtGui.QImage.Format.Format_RGBX8888).convertToFormat(QtGui.QImage.Format.Format_RGB32)
 
 

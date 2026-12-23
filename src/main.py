@@ -146,10 +146,13 @@ def _check() -> int:
     window = MainWindow()                    # builds every screen, without showing it
     window.player.close()
     sound = _sound_library()
+    kinds = {bytes(k.data()) for k in QtGui.QImageReader.supportedImageFormats()}
+    covers = {b"jpeg", b"png"} <= kinds      # for the covers in song files
     safe = updates.secure()                  # needed to ask GitHub for new versions
-    ok = safe and out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok" and font and looks >= 6
+    ok = (safe and covers and out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok" and font
+          and looks >= 10)
     print(f"{NAME} {VERSION}: {'ok' if ok else 'BROKEN'}, every format: {can_decode_everything()}, "
-          f"sound library: {sound}, font: {font}, themes: {looks}, secure connections: {safe}", flush=True)
+          f"sound library: {sound}, font: {font}, themes: {looks}, covers: {covers}, secure connections: {safe}", flush=True)
     _end(0 if ok else 1)
     return 1
 

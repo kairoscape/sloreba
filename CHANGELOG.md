@@ -2,6 +2,11 @@
 
 ## 0.13.0 (not released yet)
 
+- **Moving themes: Rain, Snow, Fireflies and Night sky.** Rain runs down a window at night, snow falls, stars twinkle.
+  They move only around the cards, never behind text, and stop when the window is hidden, when the computer saves
+  energy or when animations are turned off in Windows. Your own themes can have them too: `"scene": "rain"`.
+- **The song's cover in the player.** If a song file has its own cover, it shows faint and greyed at the right of the
+  player and fades out towards the title. Nothing is looked up online. A song without one looks as before.
 - **New versions are hard to miss.** A card with what is new and an *Update* button, instead of a line of small text.
 - **What's new.** A page with the release notes, for the new version and, in Settings, for the one you have.
 - **Looks for new versions by itself.** Once a day, without asking first. You can turn it off in Settings.

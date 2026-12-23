@@ -50,15 +50,25 @@ def wallpaper() -> QtGui.QImage:
 
 
 def grab_themes(w) -> None:
-    """Every theme that comes with the app, three in a row, dark and light by turns."""
+    """Every theme that comes with the app: the moving ones two in a row, the others three, dark and light by turns."""
+    every = themes.included()
+    sheet(w, [t for t in every if "scene" in t.colors], 2, "moving", lambda i: "dark")
+    sheet(w, [t for t in every if "scene" not in t.colors], 3, "themes", lambda i: "light" if i % 2 else "dark")
+
+
+def sheet(w, wanted, across: int, name: str, mode) -> None:
     shots = []
-    for i, theme in enumerate(themes.included()):
-        settings.set_theme_name("light" if i % 2 else "dark")
+    for i, theme in enumerate(wanted):
+        settings.set_theme_name(mode(i))
         w._apply_theme(theme)
         pump(seconds=0.15)
+        for _ in range(60 if "scene" in theme.colors else 0):        # what moves spreads out, while the song waits
+            w._moved = 0.0
+            w._move_scene()
         shots.append((theme.name, rounded(w)))
     wide, high, gap = 560, 448, 24
-    sheet = QtGui.QImage(3 * wide + 2 * gap, 2 * (high + 44) + gap, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    down = -(-len(shots) // across)
+    sheet = QtGui.QImage(across * wide + (across - 1) * gap, down * (high + 44) + (down - 1) * gap, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
     sheet.fill(QtCore.Qt.GlobalColor.transparent)
     p = QtGui.QPainter(sheet)
     font = QtGui.QFont("Cabin")
@@ -66,13 +76,13 @@ def grab_themes(w) -> None:
     font.setBold(True)
     p.setFont(font)
     p.setPen(QtGui.QColor("#7D8694"))                  # readable on GitHub's light and dark pages
-    for i, (name, shot) in enumerate(shots):
-        spot = QtCore.QRect((i % 3) * (wide + gap), (i // 3) * (high + 44 + gap), wide, high)
+    for i, (title, shot) in enumerate(shots):
+        spot = QtCore.QRect((i % across) * (wide + gap), (i // across) * (high + 44 + gap), wide, high)
         p.drawImage(spot, shot.scaled(spot.size(), QtCore.Qt.AspectRatioMode.IgnoreAspectRatio,
                                       QtCore.Qt.TransformationMode.SmoothTransformation))
-        p.drawText(spot.translated(0, high).adjusted(0, 0, 0, 44 - high), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+        p.drawText(spot.translated(0, high).adjusted(0, 0, 0, 44 - high), QtCore.Qt.AlignmentFlag.AlignCenter, title)
     p.end()
-    sheet.save(str(ROOT / "docs" / "themes.png"))
+    sheet.save(str(ROOT / "docs" / f"{name}.png"))
 
 
 def rounded(widget) -> QtGui.QImage:

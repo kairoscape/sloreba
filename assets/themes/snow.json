@@ -1,0 +1,16 @@
+{
+  "name": "Snow",
+  "scene": "snow",
+  "accent": "#CFE3FF",
+  "accent2": "#8FB4F0",
+  "background": "#0C1220",
+  "dark": {
+    "background2": "#18243A"
+  },
+  "light": {
+    "accent": "#2F5F9E",
+    "accent2": "#4778C4",
+    "background": "#F3F7FC",
+    "background2": "#DEE8F4"
+  }
+}

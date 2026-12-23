@@ -1,0 +1,16 @@
+{
+  "name": "Fireflies",
+  "scene": "fireflies",
+  "accent": "#E9D96B",
+  "accent2": "#8FCB6B",
+  "background": "#07100C",
+  "dark": {
+    "background2": "#0C1B12"
+  },
+  "light": {
+    "accent": "#6B6A12",
+    "accent2": "#3F7D3A",
+    "background": "#F5F6E8",
+    "background2": "#E3EBD2"
+  }
+}

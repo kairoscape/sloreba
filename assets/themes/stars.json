@@ -1,0 +1,16 @@
+{
+  "name": "Night sky",
+  "scene": "stars",
+  "accent": "#B9A8FF",
+  "accent2": "#7DA2FF",
+  "background": "#070817",
+  "dark": {
+    "background2": "#10122A"
+  },
+  "light": {
+    "accent": "#5A48C2",
+    "accent2": "#3D62C9",
+    "background": "#F1F1FC",
+    "background2": "#DFE2F7"
+  }
+}

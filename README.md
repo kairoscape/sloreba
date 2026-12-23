@@ -14,10 +14,14 @@
 - Favourites from any folder in one list
 - Effects on just part of a song
 - Saves the result as an MP3
+- Moving themes: rain on the window, snow, fireflies, a night sky
+- The song's own cover, faint in the player
 - Floating player and system tray
 - Works offline: no account, no ads, no tracking
 
-![The six themes](docs/themes.png)
+![Four moving themes: Fireflies, Night sky, Rain and Snow](docs/moving.png)
+
+![Six more themes](docs/themes.png)
 
 ## Install
 

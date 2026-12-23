@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import settings, themes
+from . import scenes, settings, themes
 from .app import NAME, VERSION
 from .frame import title_bar_dark
 from .themes import Theme
@@ -37,6 +37,10 @@ class Swatch(QtWidgets.QAbstractButton):
     def __init__(self, theme: Theme, light: bool) -> None:
         super().__init__()
         self.theme, self.colors = theme, theme.palette(light)
+        self._scene: QtGui.QPixmap | None = None                 # the moving background, small and still
+        if self.colors["scene"]:
+            size = QtCore.QSize(424, 240)
+            self._scene = QtGui.QPixmap.fromImage(scenes.preview(self.colors["scene"], size, self.colors))
         self.setCheckable(True)
         self.setFixedSize(112, 92)
         self.setCursor(HAND)
@@ -58,9 +62,17 @@ class Swatch(QtWidgets.QAbstractButton):
         p.setPen(QtGui.QPen(QtGui.QColor(C["line"]), 1))
         p.setBrush(ground)
         p.drawRoundedRect(box, 12, 12)
+        if self._scene is not None:
+            brush = QtGui.QBrush(self._scene)
+            k = box.width() / self._scene.width()
+            brush.setTransform(QtGui.QTransform(k, 0, 0, k, box.x(), box.y()))
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.setBrush(brush)
+            p.drawRoundedRect(box, 12, 12)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QColor(c["hero_top"]))
-        p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 8, 8)
+        if self._scene is None:                      # with one, the picture says more than a card
+            p.setBrush(QtGui.QColor(c["hero_top"]))
+            p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 8, 8)
         wave = QtGui.QLinearGradient(box.left() + 18, 0, box.right() - 18, 0)
         wave.setColorAt(0, QtGui.QColor(c["accent_far"]))
         wave.setColorAt(1, QtGui.QColor(c["accent"]))

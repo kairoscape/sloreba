@@ -9,7 +9,8 @@ The ones that come with the app are in assets/themes; your own are in the folder
       "background": "#0B1220"
     }
 
-Only "accent" is needed. Every theme works dark and light: the rest is worked out from these. To set
+Only "accent" is needed. Every theme works dark and light: the rest is worked out from these. "scene" adds a
+moving background: "rain", "snow", "fireflies" or "stars". To set
 more by hand, for one of the two, add "dark": {...} or "light": {...} with any of KEYS in it.
 Text that would be hard to read on a theme is made lighter or darker until it isn't.
 """
@@ -27,6 +28,7 @@ from PySide6 import QtCore
 
 from . import settings
 from .app import NAME, ROOT
+from .scenes import SCENES
 
 KEYS = ("accent", "accent2", "background", "background2", "side", "card", "card2", "panel", "glow", "glow2",
         "text", "muted", "accent_text", "play", "error")
@@ -81,12 +83,14 @@ def over(top: str, percent: float, below) -> tuple[float, float, float]:
     return tuple(b + (t - b) * percent / 100 for t, b in zip(_rgb(top), below))
 
 
+def _bright(rgb) -> float:
+    r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def contrast(a, b) -> float:
     """How well one colour reads on another: 1 not at all, 4.5 well, 21 black on white."""
-    def bright(rgb) -> float:
-        r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb)
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    one, two = sorted((bright(a), bright(b)), reverse=True)
+    one, two = sorted((_bright(a), _bright(b)), reverse=True)
     return (one + 0.05) / (two + 0.05)
 
 
@@ -146,9 +150,11 @@ def _palette(name: str, light: bool, c: dict, light_background: bool) -> dict:
     on_accent = next((x for x in inks if min(contrast(_rgb(x), _rgb(a)) for a in (accent, accent2)) >= 4.5),
                      max(inks, key=lambda x: contrast(_rgb(x), _rgb(accent))))
     play = c["play"]
+    most = max if not light else min                         # the brightest (darkest) the window gets behind text
+    most = most((_bright(x) for x in window))
     ink = text if light else "#FFFFFF"
     result = {
-        "light": light, "tint": TINT[i] / 100,
+        "light": light, "tint": TINT[i] / 100, "scene": c.get("scene", ""), "most": most,
         "canvas_top": c["background"], "canvas_low": c["background2"],
         "glow": _a(c["glow"], 12 if light else 15), "glow_low": _a(c["glow2"], 8 if light else 10),
         "bg": solid, "menu": menu,                              # dialogs and menus: not see-through
@@ -206,6 +212,8 @@ def parse(text: str) -> tuple[str, dict]:
         if not any(both):
             raise ThemeError('It needs at least "accent", a colour like "#38BDF8".')
         colors["accent"] = both[0] or both[1]
+    if data.get("scene") in SCENES:                          # one that a later version knows: without it
+        colors["scene"] = data["scene"]
     return " ".join("".join(ch for ch in name if ch.isprintable()).split())[:40], colors
 
 
@@ -225,9 +233,9 @@ def read(path: Path, id: str, own: bool) -> Theme:
 
 @lru_cache(maxsize=1)
 def included() -> tuple[Theme, ...]:
-    """The app's own themes; the default one first."""
+    """The app's own themes: the default one first, those that move last."""
     found = [read(p, p.stem, False) for p in sorted((ROOT / "assets" / "themes").glob("*.json"))]
-    return tuple(sorted(found, key=lambda t: (t.id != DEFAULT, t.name)))
+    return tuple(sorted(found, key=lambda t: (t.id != DEFAULT, "scene" in t.colors, t.name)))
 
 
 def own_folder() -> Path:

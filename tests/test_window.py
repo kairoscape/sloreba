@@ -276,7 +276,7 @@ class WindowTest(unittest.TestCase):
         w = self.open(self.album(n=1)[0])
         evil = '<img src="file:///x.png">' + "W" * 200
         before = w._pages["loaded"].minimumSizeHint().width()
-        w._on_loaded((w._path, w._audio, w._sr, (evil, "An artist, " * 40), loudness(w._audio)))
+        w._on_loaded((w._path, w._audio, w._sr, (evil, "An artist, " * 40), loudness(w._audio), None))
         self.assertEqual(w.title_label.textFormat(), QtCore.Qt.TextFormat.PlainText)
         self.assertLessEqual(w._pages["loaded"].minimumSizeHint().width(), before)
 

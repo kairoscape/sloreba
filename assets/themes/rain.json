@@ -1,0 +1,17 @@
+{
+  "name": "Rain",
+  "scene": "rain",
+  "accent": "#8CC8FF",
+  "accent2": "#5B8DEF",
+  "background": "#080C14",
+  "dark": {
+    "background2": "#0D1420",
+    "muted": "#A6B4C8"
+  },
+  "light": {
+    "accent": "#1D5FA8",
+    "accent2": "#3B6FD4",
+    "background": "#EAF0F6",
+    "background2": "#D6E0EA"
+  }
+}

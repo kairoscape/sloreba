@@ -49,6 +49,15 @@ is needed.
 For more control, add `"dark": {…}` or `"light": {…}` with any of the colours in
 [ice.json](../assets/themes/ice.json).
 
+Add `"scene": "rain"`, `"snow"`, `"fireflies"` or `"stars"` for a moving background in your colours. It rests when the
+window is hidden, while the computer saves energy, and when animations are off in Windows
+(*Settings > Accessibility > Visual effects*).
+
+## Covers
+
+If a song file has a cover inside (MP3, FLAC, M4A, OGG, OPUS, WMA, WAV, AIFF), it shows faintly in the player. Sloreba
+doesn't look for covers online or in the folder.
+
 ## New versions
 
 Sloreba asks GitHub once a day for the newest version, and shows a card when there is one. *What's new* lists the

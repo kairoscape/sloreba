@@ -7,6 +7,7 @@ from html import escape
 import numpy as np
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
+from . import cover
 from .app import ROOT
 from .compact import part
 from .themes import Theme
@@ -206,13 +207,45 @@ class Panel(QtWidgets.QFrame):
         super().__init__(parent)
         self.kind, self.radius = kind, radius
         self.lit = False                         # a file is held over the window
+        self._cover: QtGui.QImage | None = None
+        self._drawn: tuple | None = None         # (what for, the finished sheet with the cover on it)
+
+    def set_cover(self, image: QtGui.QImage | None) -> None:
+        """The song's cover, faded into the glass."""
+        if image is not self._cover:
+            self._cover, self._drawn = image, None
+            self.update()
 
     def set_lit(self, on: bool) -> None:
         self.lit = on
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        p = QtGui.QPainter(self)
+        if self._cover is None or self.lit:
+            self._sheet(QtGui.QPainter(self), event.rect())
+            return
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), dpr, C["key"])
+        if self._drawn is None or self._drawn[0] != key:             # once for a song and size, then only copied
+            sheet = QtGui.QPixmap(self.size() * dpr)
+            sheet.setDevicePixelRatio(dpr)
+            sheet.fill(QtCore.Qt.GlobalColor.transparent)
+            p = QtGui.QPainter(sheet)
+            self._sheet(p, self.rect())
+            picture = cover.faded(self._cover, self.width() / max(1, self.height()), C["light"])
+            brush = QtGui.QBrush(picture)
+            brush.setTransform(QtGui.QTransform.fromScale(self.width() / picture.width(),
+                                                          self.height() / picture.height()))
+            p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(brush)
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), self.radius - 1, self.radius - 1)
+            p.end()
+            self._drawn = (key, sheet)
+        area = QtCore.QRectF(event.rect())
+        QtGui.QPainter(self).drawPixmap(area, self._drawn[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+
+    def _sheet(self, p: QtGui.QPainter, area: QtCore.QRect) -> None:
         r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         if self.kind == "hero":
             fill = QtGui.QLinearGradient(0, 0, 0, r.height())
@@ -222,8 +255,8 @@ class Panel(QtWidgets.QFrame):
         else:
             fill = QtGui.QBrush(QtGui.QColor(C["panel"]))
         m = self.radius
-        if self.rect().adjusted(m, 2, -m, -2).contains(event.rect()):      # the waveform's needle has moved:
-            p.fillRect(event.rect(), fill)                                 # no edges here
+        if self.rect().adjusted(m, 2, -m, -2).contains(area):              # the waveform's needle has moved:
+            p.fillRect(area, fill)                                         # no edges here
             return
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setBrush(fill)
@@ -406,11 +439,35 @@ _ICONS = {
 }
 
 
+_icon_pictures: dict[tuple, QtGui.QPixmap] = {}
+
+
 def draw_icon(p: QtGui.QPainter, name: str, color: str, at: QtCore.QRectF, weight: float = 1.8,
               full: bool = False) -> None:
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="{color if full else "none"}" stroke="{color}" '
-           f'stroke-width="{weight}" stroke-linecap="round" stroke-linejoin="round">{_ICONS[name]}</g></svg>')
-    QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p, at)
+    """Drawn once for a size, colour and place between two pixels; after that only copied."""
+    dpr = p.device().devicePixelRatioF()
+    at = p.transform().mapRect(at)                   # only ever moved, never turned
+    x, y = int(at.x() * dpr) / dpr, int(at.y() * dpr) / dpr
+    inside = QtCore.QRectF(at.x() - x, at.y() - y, at.width(), at.height())
+    key = (name, color, weight, full, dpr, *(round(v, 3) for v in inside.getRect()))
+    picture = _icon_pictures.get(key)
+    if picture is None:
+        if len(_icon_pictures) > 400:
+            _icon_pictures.clear()
+        side = QtCore.QSize(int((inside.right() + 1) * dpr) + 1, int((inside.bottom() + 1) * dpr) + 1)
+        picture = _icon_pictures[key] = QtGui.QPixmap(side)
+        picture.setDevicePixelRatio(dpr)
+        picture.fill(QtCore.Qt.GlobalColor.transparent)
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="{color if full else "none"}" '
+               f'stroke="{color}" stroke-width="{weight}" stroke-linecap="round" stroke-linejoin="round">'
+               f'{_ICONS[name]}</g></svg>')
+        q = QtGui.QPainter(picture)
+        QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(q, inside)
+        q.end()
+    p.save()
+    p.resetTransform()
+    p.drawPixmap(QtCore.QPointF(x, y), picture)
+    p.restore()
 
 
 class IconButton(QtWidgets.QAbstractButton):
