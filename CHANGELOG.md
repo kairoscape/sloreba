@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2 (2026-12-23)
+
+- The copyright line now says Kairoscape. Nothing else changed in the app.
+
 ## 0.10.1 (2026-12-23)
 
 The first version for everyone. (0.10.0 was not published.)
