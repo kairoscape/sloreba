@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.0 (not released yet)
+## 0.13.0 (2026-12-23)
 
 - **Moving themes: Rain, Snow, Fireflies and Night sky.** Rain runs down a window at night, snow falls, stars twinkle.
   They move only around the cards, never behind text, and stop when the window is hidden, when the computer saves
