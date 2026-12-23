@@ -104,6 +104,10 @@ def main() -> None:
     frame.GlassWindow.set_up_glass = lambda self, resizable=True: setattr(self, "_follow", QtCore.QTimer(self))
     with Sandbox() as box:
         desktop.desktop._take(desktop.blurred(wallpaper()))
+        # The pretend screen is smaller than the window: show it as if it stood on a normal one.
+        part = desktop.desktop.part
+        desktop.desktop.part = lambda window, _screen: part(window.translated(260, 0), QtCore.QRect(0, 0, 1536, 864))
+        settings.put("updates/check", "off")                # no question about new versions in the pictures
         album = box.dir / "Late Night Drive"
         for i, name in enumerate(NAMES, 1):
             tone(album / f"{i:02d} {name}.wav", i)
@@ -111,6 +115,8 @@ def main() -> None:
         w = box.window(album / "07 Neon rain.wav")
         w.resize(1000, 800)
         pump(lambda: w.player.is_playing and w._target is None)
+        for i in (1, 6, 9):
+            w._toggle_favourite(w._queue[i])
         w._apply_preset("Slowed + Reverb")
         pump(lambda: w.player.fraction > 0.3, 10)
         w.where_label.setText("Saves to Music/Sloreba")     # not the maker's own folder names

@@ -12,8 +12,8 @@ SCREEN CONTRACT
   only appears while one is selected. "More" — pitch, keep-original-pitch, whole-song
   Underwater / Telephone / 8D. The song list.
 - OFF SCREEN: sample rates, buffer sizes, limiter and engine details.
-- QUIET, along the top: open a folder, light or dark, and the settings (themes).
-- QUIET, beside play: shuffle, repeat, volume, and the floating player. The same controls are in
+- QUIET, along the top: folders and favourites, light or dark, and the settings (themes).
+- QUIET, beside play: shuffle, repeat, favourite, volume, and the floating player. The same controls are in
   the tray and on the keyboard's media keys.
 - PRIMARY ACTION: "Save song" (the only filled button once a song is loaded), always in reach at the
   bottom. Beside it, a quiet "Saves to <folder> · Change"; the folder is local by default, never OneDrive.
@@ -33,17 +33,19 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import settings, themes
+from . import places, settings, themes
 from .about import AboutDialog
 from .app import NAME
 from .audio_io import (
-    AUDIO_EXTS, WINDOWS, Song, SongError, clean_leftovers, export_name, folder_songs, is_synced, load_audio,
-    pretty_dir, read_tags, render, save_mp3, scan_library, search_dirs, unique_path, worth_preparing,
+    AUDIO_EXTS, GONE, WINDOWS, Song, SongError, clean_leftovers, compact, export_name, folder_songs, is_synced,
+    load_audio, pretty_dir, read_tags, render, save_mp3, scan_library, search_dirs, spot, unique_path,
+    worth_preparing,
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .frame import STRIP, GlassWindow, WindowButtons, title_bar_dark
 from .media_keys import MediaKeys
 from .mini import MiniPlayer
+from .places import Place
 from .player import Player
 from .settings import (
     last_folder, last_sound, save_dir, set_last_folder, set_last_sound, set_save_dir, set_theme_name,
@@ -55,15 +57,16 @@ from .tray import Tray
 from .updates import UpdateLine, Updates
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
-    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, loudness, plain, run,
-    set_role,
-    set_theme, soft_menu, tip,
+    SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, draw_icon, loudness,
+    plain, run, set_role, set_theme, soft_menu, tip,
 )
 
 TRACK_NUMBER = re.compile(r"^\s*\d{1,3}\s*[-._)]?\s+(?=\S)")       # "03 - " before a song's name
 NEW_MOMENT_SECONDS = 15.0      # heard length of a freshly added moment
 SIDEBAR_FROM = 760             # window width from which the album list fits
 COLUMN = 860                   # on a wide window the player stays this wide, in the middle
+KEEP_EVERY = 30.0              # seconds between notes of how far the song is, in case of a power cut
+LOOK_AGAIN = 5.0               # seconds before a folder is looked at again when the window comes to the front
 
 
 # --- background work -----------------------------------------------------------------------
@@ -294,6 +297,8 @@ class TrackDelegate(QtWidgets.QStyledItemDelegate):
         opt = QtWidgets.QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         title, playing = opt.text, bool(index.data(PLAYING_ROLE))
+        loved, gone = bool(index.data(LOVED_ROLE)), bool(index.data(GONE_ROLE))
+        hover = bool(opt.state & QtWidgets.QStyle.StateFlag.State_MouseOver)
         opt.text = ""
         opt.widget.style().drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
         r = opt.rect.adjusted(14, 0, -10, 0)
@@ -315,7 +320,14 @@ class TrackDelegate(QtWidgets.QStyledItemDelegate):
         painter.drawText(QtCore.QRect(r.left(), r.top(), 24, r.height()),
                          QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                          str(index.row() + 1))
+        if loved or hover:                           # hovering shows where to press
+            side = 15
+            draw_icon(painter, "heart", C["accent"] if loved else C["muted"],
+                      QtCore.QRectF(opt.rect.right() - 10 - side, r.center().y() - side / 2, side, side), full=loved)
+            r.adjust(0, 0, -side - 8, 0)
         painter.setPen(QtGui.QColor(C["text"]))
+        if gone:
+            painter.setOpacity(0.4)
         tr = r.adjusted(28, 0, 0, 0)
         painter.drawText(tr, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                          QtGui.QFontMetrics(f).elidedText(title, QtCore.Qt.TextElideMode.ElideRight, tr.width()))
@@ -326,6 +338,8 @@ class TrackDelegate(QtWidgets.QStyledItemDelegate):
 
 
 PLAYING_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
+LOVED_ROLE = QtCore.Qt.ItemDataRole.UserRole + 3      # one of the favourites
+GONE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 4       # the file isn't there now
 
 
 # --- main window ---------------------------------------------------------------------------
@@ -354,7 +368,14 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         # Playing a folder: the songs in order, which one is playing, and the next one decoded
         # ahead of time so it starts without a gap.
         self._queue: list[str] = []
-        self._queue_folder = ""
+        self._queue_folder = ""                      # "" while there are songs: the favourites
+        self._whole = True                           # with the folders in it (see Place)
+        self._missing: frozenset[str] = frozenset()  # songs in the queue whose files aren't there now
+        self.places, self.favourites = places.Places(), places.Favourites()
+        self._going: Place | None = None             # its songs are being looked up
+        self._waiting: Place | None = None           # wasn't there at the start: tried again later
+        self._looking = False                        # is the folder being looked at again?
+        self._looked = self._kept = time.monotonic()
         self._numbered = False                       # most file names in it start with a track number
         self._index = -1
         self._order: list[int] = []                  # shuffled play order; empty when shuffle is off
@@ -363,6 +384,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._prefetched: tuple | None = None
         self._skipped = 0                            # unreadable songs in a row
         self._interrupted = False                    # a song was playing when the wanted one was chosen
+        self._start_at = 0.0                         # seconds into the wanted song
         self._start_when_ready = True                # or was pause pressed while it is being opened
         self._path = ""
         self._listed: tuple | None = None
@@ -506,7 +528,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         el.addWidget(choose, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
         play_folder = set_role(QtWidgets.QPushButton("Play a whole folder"), "kind", "link")
         play_folder.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        play_folder.clicked.connect(self._choose_folder)
+        play_folder.clicked.connect(lambda: self._show_places(play_folder))
         el.addWidget(play_folder, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
         el.addWidget(self.empty_error)
         el.addStretch(1)
@@ -583,6 +605,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         transport.addLayout(center, 0, 1)
         aside = QtWidgets.QHBoxLayout()
         aside.setSpacing(4)
+        self.heart_btn = IconButton("heart", "Add to favourites (F)", fills=True)
+        self.heart_btn.clicked.connect(lambda: self._toggle_favourite(self._path))
+        aside.addWidget(self.heart_btn)
         self.volume_btn = VolumeButton()
         self.volume_btn.set_volume(settings.get("play/volume"))
         self.player.set_volume(settings.get("play/volume"))
@@ -752,13 +777,21 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.album_label.setContentsMargins(10, 0, 0, 0)
         self.count_label = set_role(QtWidgets.QLabel(), "role", "muted")
         self.count_label.setContentsMargins(10, 0, 0, 0)
-        lay.addWidget(self.album_label)
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(4)
+        head.addWidget(self.album_label, 1)
+        self.places_btn = IconButton("down", "Folders and favourites", 28)
+        self.places_btn.clicked.connect(lambda: self._show_places(self.places_btn))
+        head.addWidget(self.places_btn)
+        lay.addLayout(head)
         lay.addWidget(self.count_label)
         lay.addSpacing(12)
         self.tracks = TrackList(objectName="tracks")
         self.tracks.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         self.tracks.setAccessibleName("Songs in this album")
         self.tracks.setItemDelegate(TrackDelegate(self.tracks))
+        self.tracks.setMouseTracking(True)
+        self.tracks.heart.connect(lambda row: self._toggle_favourite(self._queue[row]))
         self.tracks.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tracks.itemClicked.connect(lambda item: self._pick_track(self.tracks.row(item)))
         self.tracks.itemActivated.connect(lambda item: self._pick_track(self.tracks.row(item)))
@@ -773,8 +806,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         lay = QtWidgets.QHBoxLayout(strip)
         lay.setContentsMargins(24, 0, 0, 0)
         lay.setSpacing(4)
-        self.folder_btn = IconButton("folder", "Play a folder (Ctrl+Shift+O)", 32)
-        self.folder_btn.clicked.connect(self._choose_folder)
+        self.folder_btn = IconButton("folder", "Folders and favourites", 32)
+        self.folder_btn.clicked.connect(lambda: self._show_places(self.folder_btn))
         self.theme_btn = IconButton("sun", "Light mode", 32)
         self.theme_btn.clicked.connect(self._toggle_theme)
         self.settings_btn = IconButton("settings", "Settings and themes (Ctrl+,)", 32)
@@ -795,6 +828,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         if event.type() == QtCore.QEvent.Type.WindowStateChange and self.buttons is not None:
             self.buttons.sync()
             self.place_grips()
+        elif event.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._check_files()
 
     def _pick_track(self, row: int) -> None:
         if not 0 <= row < len(self._queue):
@@ -963,6 +998,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _open(self, path: str) -> None:
         """A song on its own, or a folder to play from the top."""
         path = os.path.abspath(path)
+        if not os.path.exists(path):
+            say(self, "Not there", f"{os.path.basename(path)} isn't there any more.")
+            return
         if os.path.isdir(path):
             songs = folder_songs(path)
             if not songs:
@@ -980,7 +1018,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         key = os.path.normcase(path)
         if key not in norm:
             songs, norm = [path], [key]
-        self._set_queue(songs, folder)
+        self._set_queue(songs, folder, whole=False)
         self._index = norm.index(key)
         self._reshuffle()
         self._play_at(self._index)
@@ -991,10 +1029,200 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         if path:
             self._open(path)
 
-    def _set_queue(self, songs: list[str], folder: str) -> None:
+    # --- where you were, folders and favourites --------------------------------------------
+    def resume(self) -> None:
+        """At the start: the last place, the same song at the same second, ready to play."""
+        place = next((p for p in self.places.all() if p.folder or len(self.favourites)), None)
+        if place is not None:
+            self.loading_label.setText(f"Opening {self._place_name(place.folder)}…")
+            self._set_song_state("loading")
+            self._go_to(place, start=False)
+
+    def _place_name(self, folder: str) -> str:
+        return (os.path.basename(folder.rstrip("\\/")) or folder) if folder else "Favourites"
+
+    def _go_to(self, place: Place, start: bool = True) -> None:
+        """Go on in a folder or the favourites where it stopped. The disk is asked in the background: one that
+        isn't connected can take long to say so."""
+        self._going, self._waiting = place, None
+        loved = self.favourites.paths()
+
+        def look(_progress, _cancelled) -> tuple:
+            if not place.folder:
+                return loved, places.missing(loved)
+            if not os.path.isdir(place.folder):
+                return None, frozenset()
+            songs = folder_songs(place.folder, place.whole)
+            if place.song not in songs and os.path.isfile(place.song):
+                songs = [place.song]                 # not a kind of file the list shows: opened on its own
+            return songs, frozenset()
+
+        run_worker(look, lambda found: self._arrived(place, start, *found),
+                   lambda _msg: self._arrived(place, start, None, frozenset()))
+
+    def _arrived(self, place: Place, start: bool, songs: list[str] | None, missing: frozenset[str]) -> None:
+        if self._going is not place or self._closing:
+            return                                   # something else was chosen meanwhile
+        self._going = None
+        if songs:
+            index = spot(songs, place.song, place.folder)
+            self._set_queue(songs, place.folder, place.whole, missing)
+            self._index = index
+            self._reshuffle()
+            self._play_at(index, skip=1, start=start, at=place.at if songs[index] == place.song else 0.0)
+            return
+        name = self._place_name(place.folder)
+        text = (f"{name} isn't there right now. If it is on another disk, connect it." if songs is None
+                else f"There are no songs in {name} right now.")
+        if start:
+            self._offer_to_forget(place, text)
+        elif self._audio is None:
+            self._waiting = place                    # looked for again when the window comes to the front
+            self.empty_error.setText(text)
+            self.empty_error.show()
+            self._set_song_state("empty")
+
+    def _offer_to_forget(self, place: Place, text: str) -> None:
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Information, NAME, "", parent=self)
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setText(text)
+        box.addButton(QtWidgets.QMessageBox.StandardButton.Ok)
+        forget = box.addButton("Take it off the list", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        title_bar_dark(box, not C["light"])
+        run(box)
+        if box.clickedButton() is forget:
+            self.places.forget(place.folder)
+
+    def _remember_place(self) -> None:
+        """Note which song is playing and how far it is."""
+        self._kept = time.monotonic()
+        if not 0 <= self._index < len(self._queue):
+            return
+        song, at = ((self._target[0], self._start_at) if self._target is not None
+                    else (self._path, self.player.position_seconds))
+        if song == self._queue[self._index]:
+            self.places.remember(Place(self._queue_folder, self._whole, song, round(at, 1)))
+
+    def _show_places(self, button: QtWidgets.QWidget) -> None:
+        """The menu with the favourites and the last folders. Before there are any: straight to choosing one."""
+        if not self.places.folders() and not len(self.favourites):
+            self._choose_folder()
+            return
+        menu = self._places_menu()
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(button.mapToGlobal(QtCore.QPoint(0, button.height() + 4)))
+
+    def _places_menu(self) -> QtWidgets.QMenu:
+        menu = soft_menu(QtWidgets.QMenu(self))
+        menu.setToolTipsVisible(True)
+
+        def add(name: str, folder: str, tip_text: str = "") -> QtGui.QAction:
+            action = menu.addAction(name.replace("&", "&&"), lambda: self._choose_place(folder))
+            action.setCheckable(True)
+            action.setChecked(bool(self._queue) and folder == self._queue_folder)
+            action.setToolTip(tip_text)
+            return action
+
+        loved = len(self.favourites)
+        add(f"Favourites ({loved})" if loved else "Favourites (press the heart on a song)", "").setEnabled(bool(loved))
+        menu.addSeparator()
+        folders = [p.folder for p in self.places.folders()]
+        names = [self._place_name(f) for f in folders]
+        for folder, name in zip(folders, names):
+            if names.count(name) > 1:                # two called the same: say where each one is
+                name = f"{name} ({os.path.dirname(folder.rstrip(chr(92) + '/'))})"
+            add(name if len(name) <= 48 else name[:47] + "…", folder, folder)
+        menu.addSeparator()
+        menu.addAction("Open a folder…", self._choose_folder)
+        if self.places.can_bring_back():
+            menu.addAction("Bring back the cleared folders", self.places.bring_back)
+        elif any(f != self._queue_folder for f in folders):
+            menu.addAction("Clear these folders", lambda: self.places.clear(self._queue_folder))
+        return menu
+
+    def _choose_place(self, folder: str) -> None:
+        if self._queue and folder == self._queue_folder and self._going is None:
+            return                                   # already there
+        self._go_to(self.places.get(folder) or Place(folder))
+
+    def _toggle_favourite(self, path: str) -> None:
+        if not path:
+            return
+        if not self.favourites.toggle(path):
+            self._notify("Couldn't save your favourites.")
+        self._mark_rows()                            # in the favourites a song without its heart stays until you
+        self._show_heart()                           # leave them, so pressing it again brings it back
+
+    def _show_heart(self) -> None:
+        loved = bool(self._path) and self._path in self.favourites
+        self.heart_btn.set_state("heart", "Remove from favourites (F)" if loved else "Add to favourites (F)", loved)
+
+    def _check_files(self) -> None:
+        """The window came to the front: were songs added to the folder or taken out of it meanwhile?"""
+        if self._closing or self._looking or time.monotonic() - self._looked < LOOK_AGAIN:
+            return
+        if self._waiting is not None and self._audio is None:
+            self._looked = time.monotonic()
+            self._go_to(self._waiting, start=False)
+            return
+        queue, folder, whole = self._queue, self._queue_folder, self._whole
+        if not queue or self._going is not None or any(Path(p).suffix.lower() not in AUDIO_EXTS for p in queue[:1]):
+            return
+        self._looking = True
+
+        def look(_progress, _cancelled) -> tuple:
+            if folder and os.path.isdir(folder):
+                return folder_songs(folder, whole), frozenset()
+            return queue, places.missing(queue)      # the favourites, or a folder that is gone for now
+
+        def seen(found: tuple | None) -> None:
+            self._looking, self._looked = False, time.monotonic()
+            if found is not None and self._queue is queue and not self._closing:
+                self._update_queue(*found)
+
+        run_worker(look, seen, lambda _msg: seen(None))
+
+    def _update_queue(self, songs: list[str], missing: frozenset[str]) -> None:
+        """The same place with songs added or gone. What plays now plays on, and keeps its spot."""
+        now = self._queue[self._index] if 0 <= self._index < len(self._queue) else None
+        if now is not None and now not in songs:
+            songs = list(songs)
+            songs.insert(min(self._index, len(songs)), now)
+            missing = missing | {now}
+        if songs == self._queue and missing == self._missing:
+            return
+        if songs != self._queue:
+            order = [self._queue[i] for i in self._order]
+            self._queue, self._index = songs, songs.index(now) if now is not None else -1
+            if order:                                # shuffled: new songs go in among those still to come
+                row = {p: i for i, p in enumerate(songs)}
+                kept = [row[p] for p in order if p in row]
+                since = kept.index(self._index) + 1 if self._index in kept else 0
+                for i in sorted(set(row.values()) - set(kept)):
+                    kept.insert(random.randint(since, len(kept)), i)
+                self._order = kept
+            self._count_numbers()
+        self._missing = missing
+        bar = self.tracks.verticalScrollBar()
+        at = bar.value()
+        self._sync_queue()
+        bar.setValue(at)
+        self._sync_sidebar()
+        if self.player.is_playing:
+            self._prefetch_next()
+
+    def _count_numbers(self) -> None:
+        numbered = sum(bool(TRACK_NUMBER.match(os.path.basename(p))) for p in self._queue)
+        self._numbered = numbered > max(1, len(self._queue) / 2)
+
+    def _set_queue(self, songs: list[str], folder: str, whole: bool = True,
+                   missing: frozenset[str] = frozenset()) -> None:
+        self._remember_place()                       # of the folder being left
         self._queue, self._queue_folder, self._index = songs, folder, -1
-        numbered = sum(bool(TRACK_NUMBER.match(os.path.basename(p))) for p in songs)
-        self._numbered = numbered > max(1, len(songs) / 2)
+        self._whole, self._missing = whole, missing
+        self._going = self._waiting = None
+        self._looked = time.monotonic()
+        self._count_numbers()
         self._prefetched = None
         self._skipped = 0
         self._reshuffle()
@@ -1003,12 +1231,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     # One song is decoded at a time. _target is the song wanted now: clicking another one while
     # the first still loads just changes the target, and whatever finishes first is checked
     # against it. A finished song nobody waits for is kept if it is the next one.
-    def _play_at(self, index: int, skip: int = 0, start: bool = True) -> None:
-        """Open and play a song. If it can't be read: 0 says so, 1 goes on to the one after it,
-        -1 to the one before."""
+    def _play_at(self, index: int, skip: int = 0, start: bool = True, at: float = 0.0) -> None:
+        """Open and play a song, from `at` seconds. If it can't be read: 0 says so, 1 goes on to the one
+        after it, -1 to the one before."""
         if not 0 <= index < len(self._queue):
             return
-        self._start_when_ready = start
+        self._start_when_ready, self._start_at = start, at
         self._index = index
         path = self._queue[index]
         self._interrupted = self._interrupted or self.player.is_playing
@@ -1032,7 +1260,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             if ahead and not worth_preparing(path):
                 return None
             audio, sr = load_audio(path)
-            return path, audio, sr, read_tags(path), loudness(audio)
+            return path, compact(path, audio), sr, read_tags(path), loudness(audio)
 
         run_worker(job, lambda result: self._decoded(path, result), lambda msg: self._decoded(path, None, msg))
 
@@ -1146,7 +1374,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.next_btn.setVisible(many)
         self.shuffle_btn.setVisible(many)
         self.next_btn.setEnabled(self._following() is not None)
-        # Sidebar: rebuild the list only when the album changed; otherwise just move the mark.
+        # Sidebar: rebuild the list only when its songs changed; otherwise just move the mark.
         if self._listed != (self._queue_folder, *self._queue):
             self._listed = (self._queue_folder, *self._queue)
             self.tracks.clear()
@@ -1154,8 +1382,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
                 item = QtWidgets.QListWidgetItem(self._shown_name(Path(path).stem))
                 tip(item, path)
                 self.tracks.addItem(item)
-            name = os.path.basename(self._queue_folder.rstrip("\\/")) or self._queue_folder
-            self.album_label.setText(name)
+            self.album_label.setText(self._place_name(self._queue_folder) if self._queue else "")
             tip(self.album_label, self._queue_folder)
             self.count_label.setText(f"{len(self._queue)} song{'s' if len(self._queue) != 1 else ''}")
         self._mark_track()
@@ -1166,13 +1393,20 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         return TRACK_NUMBER.sub("", stem) if sure or self._numbered else stem
 
     def _mark_track(self) -> None:
+        self._mark_rows()
+        if self._listed == (self._queue_folder, *self._queue) and 0 <= self._index < self.tracks.count():
+            self.tracks.setCurrentRow(self._index)
+            self.tracks.scrollToItem(self.tracks.item(self._index))
+
+    def _mark_rows(self) -> None:
+        """Which one plays, which are favourites, which aren't there. Leaves the list where it is scrolled to."""
         if self._listed != (self._queue_folder, *self._queue):
             return                                   # the list still shows the previous album
         for i in range(self.tracks.count()):
-            self.tracks.item(i).setData(PLAYING_ROLE, i == self._index)
-        if 0 <= self._index < self.tracks.count():
-            self.tracks.setCurrentRow(self._index)
-            self.tracks.scrollToItem(self.tracks.item(self._index))
+            item, path = self.tracks.item(i), self._queue[i]
+            item.setData(PLAYING_ROLE, i == self._index)
+            item.setData(LOVED_ROLE, path in self.favourites)
+            item.setData(GONE_ROLE, path in self._missing)
 
     def _on_loaded(self, result) -> None:
         path, audio, sr, (title, artist), peaks = result
@@ -1188,8 +1422,11 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._moment = None
         self.params = replace(self.params, moments=())     # moments belong to a song; the sound carries on
         self.player.set_params(self.params)
-        self.player.load(audio, sr)
+        at, self._start_at = self._start_at, 0.0
+        self.player.load(audio, sr, at if at < audio.shape[1] / sr - 3 else 0.0)     # not just the last note
         self.wave.set_peaks(peaks)
+        self._missing -= {path}
+        self._show_heart()
         self._sync_controls()
         if not self.saving():
             self.save_stack.setCurrentIndex(0)
@@ -1202,7 +1439,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self._notify("")
         self._tick()
         self.media_keys.start()
-        self._prefetch_next()
+        self._remember_place()
+        if self._start_when_ready:                   # otherwise once play is pressed
+            self._prefetch_next()
 
     def _start_playing(self) -> None:
         self._ticker.setInterval(33)                  # show it at once
@@ -1221,6 +1460,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _on_load_failed(self, path: str, msg: str, skip: int = 0) -> None:
         self.player.ended = False
         self._skipped += 1
+        gone = msg == GONE
+        if gone:
+            self._missing |= {path}
         other = self._neighbour(skip) if skip else None
         if other is not None and self._skipped < len(self._queue):
             self._play_at(other, skip, self._start_when_ready)       # unreadable file in an album: skip it
@@ -1231,11 +1473,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._set_song_state("loaded" if self._audio is not None else "empty")
         self._sync_queue()
         interrupted, self._interrupted = self._interrupted, False
-        text = f"Couldn't open {os.path.basename(path)}.\n{msg}"
+        text = (f"{os.path.basename(path)} isn't there right now." if gone
+                else f"Couldn't open {os.path.basename(path)}.\n{msg}")
         if self._audio is None:
             self.empty_error.setText(text)
             self.empty_error.show()
-        elif skip:                                          # nobody clicked this song: no pop-up
+        elif skip or gone:                                  # nothing is broken: no pop-up
             if interrupted and self._start_when_ready and self._index >= 0:
                 self._start_playing()                       # Next led nowhere: the music goes on
             self._notify(text)
@@ -1368,6 +1611,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
                 self._start_when_ready = not self._start_when_ready
         elif self._audio is not None:
             self._device_notice(self.player.toggle())
+            if self.player.is_playing:
+                self._prefetch_next()
+            else:
+                self._remember_place()
         self._tick()
 
     def _nudge(self, seconds: float) -> None:
@@ -1384,6 +1631,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _stop(self) -> None:
         self._start_when_ready = False
         self.player.pause()
+        self._remember_place()
         self._tick()
 
     def _tick(self) -> None:
@@ -1398,6 +1646,11 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
                     return
             elif not self.player.check_output():
                 self._device_notice(False)
+            elif self.player.broken:
+                self.player.broken = False
+                self._notify("Something went wrong with the sound. Press play to go on.")
+            elif self.player.is_playing and time.monotonic() - self._kept > KEEP_EVERY:
+                self._remember_place()
         playing, fraction = self.player.is_playing, self.player.fraction
         self._ticker.setInterval(self._next_look(playing))
         playing = playing or (self._target is not None and self._start_when_ready)     # about to
@@ -1519,6 +1772,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             K.Key_Space: self._toggle_play, K.Key_N: self._next, K.Key_P: self._previous,
             K.Key_Left: lambda: self._nudge(-5), K.Key_Right: lambda: self._nudge(5),
             K.Key_Delete: self._remove_moment, K.Key_Escape: self._escape,
+            K.Key_F: lambda: self._toggle_favourite(self._path),
         }
         if mods == QtCore.Qt.KeyboardModifier.NoModifier and key in actions:
             if not e.isAutoRepeat() or key in (K.Key_Left, K.Key_Right):
@@ -1661,6 +1915,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def session_ends(self, _manager=None) -> None:
         """The computer is shutting down or the user logs off: no questions when closing next."""
         self._session_end = time.monotonic()
+        self._remember_place()
 
     def quit(self) -> None:
         self._quit_after_save = False
@@ -1689,6 +1944,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def shut_down(self) -> None:
         if self._closing:
             return
+        self._remember_place()
         self._closing = True
         self._ticker.stop()
         self.updates.stop()

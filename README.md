@@ -10,6 +10,8 @@
 
 - Ready-made sounds, or set your own
 - Plays a whole folder with the same sound
+- Goes on where you stopped, and remembers your last folders
+- Favourites from any folder in one list
 - Effects on just part of a song
 - Saves the result as an MP3
 - Floating player and system tray

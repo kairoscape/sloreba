@@ -68,6 +68,8 @@ def main() -> int:
     window.quitting.connect(app.quit)
     app.commitDataRequest.connect(window.session_ends)
     app.aboutToQuit.connect(window.shut_down)
+    if not path:
+        window.resume()
     window.show()
     code = app.exec()
     _end(code)

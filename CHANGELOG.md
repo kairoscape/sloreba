@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 (2026-12-23)
+
+- **Goes on where you stopped.** Sloreba opens with your last folder, at the same song and second. It waits for you to
+  press play.
+- **Your last folders.** The folder button lists the last eight, and each one goes on where you left it.
+- **Favourites.** Press the heart, or F. Songs from any folder come together in one list.
+- **Songs and folders can come and go.** A song that isn't there is faded and skipped, never a reason to stop, and
+  works again when its disk is back. New songs in the open folder show up by themselves.
+- **Half the memory for songs.** A 16-bit song is kept exactly; an MP3 or M4A to within 90 dB below the music, far
+  under what can be heard. Files with more than 16 bits are kept as they are.
+- **The effects need about half the processor time**, with the same result to the last bit.
+- **Steadier sound.** On a very busy computer Sloreba now works further ahead after a gap, and an error in one moment
+  of a song no longer silences the player.
+- A smaller download on Windows.
+
 ## 0.11.1 (2026-12-23)
 
 Lighter and faster. The sound is the same.

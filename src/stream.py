@@ -20,6 +20,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from . import rubberband as rb_lib
+from .compact import part
 from .dsp import Params
 
 _RB_OPTIONS = (
@@ -56,9 +57,10 @@ def topology(p: Params) -> tuple[bool, bool]:
 
 
 class Reader:
-    """Pulls processed blocks from `audio` (float32, (2, N)). Positions are source frames."""
+    """Pulls processed blocks from `audio`: (2, N) frames, as a float32 array or packed (compact.py).
+    Positions are source frames."""
 
-    def __init__(self, audio: np.ndarray, sr: int, params: Params, start: float = 0.0) -> None:
+    def __init__(self, audio, sr: int, params: Params, start: float = 0.0) -> None:
         self.audio = audio
         self.sr = sr
         self.n = audio.shape[1]
@@ -93,7 +95,7 @@ class Reader:
         pos, rate = self._read_pos, self._rate
         if rate == 1.0 and pos.is_integer():
             i = int(pos)
-            out = self.audio[:, i:i + n]
+            out = part(self.audio, i, i + n)
             self._read_pos = float(min(i + n, self.n))
         else:
             avail = int((self.n - pos) / rate) if pos < self.n else 0
@@ -115,7 +117,7 @@ class Reader:
         row = at.astype(np.int64)
         lo = int(i0[0]) - half + 1
         hi = int(i0[-1]) + half + 1
-        seg = self.audio[:, max(lo, 0):min(hi, self.n)]
+        seg = part(self.audio, max(lo, 0), min(hi, self.n))
         seg = np.pad(seg, ((0, 0), (max(0, -lo), max(0, hi - self.n))))
         kern = table[row]                                  # (n, taps)
         kern += (table[row + 1] - kern) * (at - row).astype(np.float32)[:, None]

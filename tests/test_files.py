@@ -39,7 +39,7 @@ class FilesTest(unittest.TestCase):
         (self.dir / "x.mp3").write_bytes(b"nope" * 100)
         with self.assertRaisesRegex(SongError, "damaged"):
             load_audio(str(self.dir / "x.mp3"))
-        with self.assertRaisesRegex(SongError, "any more"):
+        with self.assertRaisesRegex(SongError, "right now"):
             load_audio(str(self.dir / "gone.mp3"))
         (self.dir / "x.m4a").write_bytes(b"nope")
         with mock.patch.object(audio_io, "can_decode_everything", lambda: False):

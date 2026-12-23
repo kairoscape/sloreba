@@ -42,7 +42,9 @@ a = Analysis(
     datas=[(str(ROOT / "assets"), "assets"), (str(ROOT / "build/licenses"), "licenses"), (str(ROOT / "LICENSE"), ".")],
     hiddenimports=["av", "PySide6.QtNetwork", "PySide6.QtSvg"],
     runtime_hooks=[] if WINDOWS else [str(ROOT / "packaging/linux_portaudio.py")],
-    excludes=["tkinter", "test"],           # not unittest or pydoc: numpy imports them
+    # Not unittest or pydoc: numpy imports them. On Windows, Windows itself makes the safe connections
+    # (see updates.secure) and Python has its own checksums, so no copy of OpenSSL is needed for either.
+    excludes=["tkinter", "test"] + (["_ssl", "_hashlib"] if WINDOWS else []),
 )
 
 
@@ -51,6 +53,8 @@ def wanted(name: str) -> bool:
     if "portaudio-binaries" in n:           # only the one this build uses (never the ASIO ones)
         return n.endswith("libportaudio64bit.dll")
     if "libasound.so" in n:                  # must match the sound setup of the computer it runs on
+        return False
+    if WINDOWS and re.search(r"(libcrypto|libssl)-3|qopensslbackend|qdirect2d|qminimal|/q(icns|tga|wbmp)\.dll", n):
         return False
     return not ("opengl32sw" in n or "/translations/" in n or "qtvirtualkeyboard" in n)
 

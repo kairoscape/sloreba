@@ -114,6 +114,60 @@ class PlayerTest(unittest.TestCase):
         p.seek(0.2)
         self.assertFalse(p.is_playing)
 
+    def test_one_bad_moment_does_not_end_the_music(self):
+        p, real, left = self.player, Player._render, [1]
+
+        def fails(reader, *more):
+            if reader.position > 44100 and left[0]:
+                left[0] -= 1
+                raise ValueError("something odd")
+            return real(reader, *more)
+        out = np.zeros((BLOCK, 2), np.float32)
+        with mock.patch.object(Player, "_render", staticmethod(fails)), contextlib.redirect_stderr(io.StringIO()):
+            p.load(np.zeros((2, 44100 * 5), np.float32), 44100)
+            p.play()
+            for _ in range(80):
+                self.filled(lambda q: len(q) > 0)
+                p._callback(out, BLOCK, None, None)
+            self.assertAlmostEqual(p.position_seconds, 80 * BLOCK / 44100, delta=0.05)       # nothing left out
+            self.assertFalse(p.broken)
+            left[0] = 1000                                    # every time: stop, say so, and stay alive
+            p.seek(0.5)
+            end = time.monotonic() + 5
+            while not p.broken and time.monotonic() < end:
+                time.sleep(0.005)
+            self.assertTrue(p.broken)
+            self.assertFalse(p.is_playing)
+            left[0] = 0
+            p.play()
+            p._queue.clear()
+            self.filled()
+
+    def test_works_further_ahead_on_a_computer_that_is_too_busy(self):
+        p = self.player
+        p.load(np.zeros((2, 44100 * 60), np.float32), 44100)
+        p.play()
+        out = np.zeros((BLOCK, 2), np.float32)
+        p._callback(out, BLOCK, None, None)                   # nothing was ready yet: not a gap
+        start = p._ahead
+        self.filled()
+        for _ in range(start):
+            p._callback(out, BLOCK, None, None)
+        with p._cond:                                         # held up
+            for _ in range(20):
+                p._callback(out, BLOCK, None, None)
+        self.assertEqual((start, p._ahead), (player_module.AHEAD, player_module.AHEAD + 2))
+        self.filled(lambda q: len(q) == player_module.AHEAD + 2)
+
+    def test_starts_part_way(self):
+        p = self.player
+        p.load(np.zeros((2, 44100 * 60), np.float32), 44100, at=30)
+        self.assertEqual((p.position_seconds, p.is_playing), (30, False))
+        p.play()
+        self.filled()
+        p._callback(np.zeros((BLOCK, 2), np.float32), BLOCK, None, None)
+        self.assertAlmostEqual(p.position_seconds, 30, delta=0.1)
+
     def test_sound_comes_back_after_the_sound_service_restarts(self):
         class Fake:
             class PortAudioError(Exception):

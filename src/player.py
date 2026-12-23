@@ -14,6 +14,7 @@ import collections
 import sys
 import threading
 import time
+import traceback
 
 import numpy as np
 from . import default_device
@@ -27,6 +28,7 @@ REST_AFTER = 60.0   # seconds of silence before the sound card is let go (taking
 RING_OUT = 2.5      # seconds the reverb may go on after the song, as in a saved file
 QUIET = 10 ** (-70 / 20)
 AHEAD = 4          # blocks rendered ahead (~90 ms) — also how fast slider moves are heard
+MOST_AHEAD = 12    # on a computer that can't keep up with that (~280 ms)
 
 
 def _sounddevice():
@@ -105,12 +107,15 @@ class Player:
         self._params = Params()
         self._pending_seek: float | None = None   # source frame
         self._jumps = 0                            # blocks from before the last jump don't count
+        self._ahead = AHEAD
+        self._flowing = False                      # the song is being heard: a gap now is a real one
         self._playing = False
         self._gain = 0.0                           # callback-side ramp
         self._position = 0.0                       # source frame being heard
         self._ringing: int | None = None           # after the song: samples the reverb may still ring
         self._over = False                         # everything there is to hear is in the queue
         self.ended = False                         # set when playback reaches the end
+        self.broken = False                        # set when the song can't be played on
         self.underruns = 0
 
         self._running = True
@@ -118,19 +123,22 @@ class Player:
         self._thread.start()
 
     # --- UI-facing API ---------------------------------------------------------------------
-    def load(self, audio: np.ndarray, sr: int) -> None:
-        """Ready to play from the top. Works without a sound device too: play() then says so."""
+    def load(self, audio, sr: int, at: float = 0.0) -> None:
+        """Ready to play, from `at` seconds into the song. Works without a sound device too: play() then
+        says so."""
         with self._cond:
             self._playing = False
             self._gain = 0.0
             self._queue.clear()
             self._audio = audio
             self._sr = sr
-            self._reader = Reader(audio, sr, self._params, 0)
+            start = float(np.clip(at * sr, 0, audio.shape[1]))
+            self._reader = Reader(audio, sr, self._params, start)
             self._fx = FxChain(sr, self._params)
             self._ringing, self._over = None, False
             self._pending_seek = None
-            self._position = 0.0
+            self._flowing = False
+            self._position = start
             self.ended = False
 
     def set_params(self, p: Params) -> None:
@@ -153,6 +161,7 @@ class Player:
                 self._pending_seek = 0.0
             self.ended = False
             self._playing = True
+            self._flowing = False
             self._cond.notify()
         return True
 
@@ -175,6 +184,7 @@ class Player:
                 self._playing = True                # then it hasn't stopped
             self.ended = self._over = False
             self._jumps += 1
+            self._flowing = False
             if self._playing:
                 self._pending_seek = target
             else:                                   # silent: just jump
@@ -215,12 +225,13 @@ class Player:
         return (
             self._reader is not None
             and (self._playing or self._pending_seek is not None)
-            and len(self._queue) < AHEAD
+            and len(self._queue) < self._ahead
             and not (self._over and self._pending_seek is None)
         )
 
     def _produce(self) -> None:
         _go_first()
+        broken = 0                                   # blocks in a row that couldn't be made
         while True:
             with self._cond:
                 while self._running and not self._wanted():
@@ -232,37 +243,65 @@ class Player:
                 audio, sr = self._audio, self._sr
                 started, jumps, ringing = reader, self._jumps, self._ringing
 
-            fx.params = p
-            if seek is None and topology(p) != reader.topology:
-                seek = reader.position              # tape mode toggled etc.: rebuild in place
-            if seek is not None:
-                ringing = None
-                new = Reader(audio, sr, p, seek)
-                old_block = reader.pull(BLOCK)
-                start = new.position
-                new_block = new.pull(BLOCK)
-                ramp = np.linspace(0, 1, BLOCK, dtype=np.float32)
-                block = old_block * (1 - ramp) + new_block * ramp
-                reader = new
-            elif ringing is not None:               # the song is over, its reverb isn't
-                start = reader.position
-                block = np.zeros((2, BLOCK), np.float32)
-            else:
-                reader.set_params(p)
-                start = reader.position
-                block = reader.pull(BLOCK)
-            pos = reader.position
-            out = fx.process(block, song_times(start, pos, BLOCK, sr) if p.moments else None)
-            over = False
-            if reader.done:
-                ringing = int(sr * RING_OUT) if ringing is None else ringing - BLOCK
-                over = p.reverb <= 0 or ringing <= 0 or float(np.abs(out).max()) < QUIET
+            try:
+                reader, ringing, made = self._render(reader, fx, p, seek, ringing, audio, sr)
+                broken = 0
+            except Exception:  # noqa: BLE001 - this thread must live: without it no song plays any more
+                broken += 1
+                if broken == 1:
+                    traceback.print_exc()
+                with self._cond:
+                    if broken < 3:                      # start afresh where the song was
+                        self._recover(started, audio, sr, p, seek)
+                    elif self._reader is started:
+                        self._playing, self.broken, broken = False, True, 0
+                continue
 
             with self._cond:
                 if self._reader is started:         # UI didn't load/jump meanwhile
                     self._reader = reader
-                    self._ringing, self._over = ringing, over
-                    self._queue.append((out, pos, over, jumps))
+                    self._ringing, self._over = ringing, made[2]
+                    self._queue.append((*made, jumps))
+
+    @staticmethod
+    def _render(reader: Reader, fx: FxChain, p: Params, seek: float | None, ringing: int | None, audio, sr: int):
+        """One block. Returns the reader to go on with, how long the reverb still rings, and the block:
+        (sound, position after it, whether the song is over)."""
+        fx.params = p
+        if seek is None and topology(p) != reader.topology:
+            seek = reader.position              # tape mode toggled etc.: rebuild in place
+        if seek is not None:
+            ringing = None
+            new = Reader(audio, sr, p, seek)
+            old_block = reader.pull(BLOCK)
+            start = new.position
+            new_block = new.pull(BLOCK)
+            ramp = np.linspace(0, 1, BLOCK, dtype=np.float32)
+            block = old_block * (1 - ramp) + new_block * ramp
+            reader = new
+        elif ringing is not None:               # the song is over, its reverb isn't
+            start = reader.position
+            block = np.zeros((2, BLOCK), np.float32)
+        else:
+            reader.set_params(p)
+            start = reader.position
+            block = reader.pull(BLOCK)
+        pos = reader.position
+        out = fx.process(block, song_times(start, pos, BLOCK, sr) if p.moments else None)
+        over = False
+        if reader.done:
+            ringing = int(sr * RING_OUT) if ringing is None else ringing - BLOCK
+            over = p.reverb <= 0 or ringing <= 0 or float(np.abs(out).max()) < QUIET
+        return reader, ringing, (out, pos, over)
+
+    def _recover(self, failed: Reader, audio, sr: int, p: Params, seek: float | None) -> None:
+        """Making a block went wrong: a new reader and new effects, from the same place."""
+        if self._reader is failed:
+            try:
+                self._reader = Reader(audio, sr, p, failed.position if seek is None else seek)
+                self._fx = FxChain(sr, p)
+            except Exception:  # noqa: BLE001 - then the next try fails too, and playing stops
+                pass
 
     # --- sound card ------------------------------------------------------------------------
     def check_output(self) -> bool:
@@ -353,7 +392,11 @@ class Player:
         except IndexError:
             outdata.fill(0.0)
             self.underruns += 1
+            if self._flowing:                       # a gap: this computer is busy, so work further ahead
+                self._flowing = False
+                self._ahead = min(self._ahead + 2, MOST_AHEAD)
             return
+        self._flowing = not done
         if frames != BLOCK:   # shouldn't happen with a fixed blocksize; stay safe
             block = np.resize(block, (2, frames))
         if self._gain != target:

@@ -305,7 +305,7 @@ class WindowTest(unittest.TestCase):
                 if cancelled():
                     return None
                 time.sleep(0.01)
-            return audio[:, :sr]
+            return audio.part(0, sr)
         p = mock.patch.object(main_window, "render", slow)
         p.start()
         self.addCleanup(p.stop)

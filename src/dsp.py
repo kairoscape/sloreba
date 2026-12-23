@@ -157,6 +157,8 @@ class _Filter:
 
 def _glide(value: float, target: float, k: float, n: int) -> np.ndarray:
     """One-pole smoothing toward a constant target, evaluated for n samples at once."""
+    if value == target:                             # nearly always: nothing is changing
+        return np.full(n, target, np.float64)
     decay = (1 - k) ** np.arange(1, n + 1)
     return target + (value - target) * decay
 
@@ -178,11 +180,16 @@ class LookaheadLimiter:
         self._held_hist = np.ones(L - 1, np.float32)   # last L-1 held gains
         self._delay = np.zeros((2, L), np.float32)
         self._env = 1.0
+        self._calm = True                              # nothing loud in either of those histories
         self._release_k = 1 - math.exp(-1 / (release_s * sr))
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
         L = self.lookahead
         n = x.shape[1]
+        if self._calm and self._env >= 1.0 and x.max() <= self.ceiling and -x.min() <= self.ceiling:
+            delayed = np.concatenate([self._delay, x], axis=1)       # the usual case, thanks to the headroom
+            self._delay = delayed[:, n:]
+            return np.ascontiguousarray(delayed[:, :n])
         peak = np.abs(x).max(axis=0)
         req = np.where(peak > self.ceiling, self.ceiling / np.maximum(peak, 1e-12), 1.0)
         req = req.astype(np.float32)
@@ -194,6 +201,7 @@ class LookaheadLimiter:
         ext2 = np.concatenate([self._held_hist, held])
         smooth = sliding_window_view(ext2, L).mean(axis=1)
         self._held_hist = ext2[-(L - 1):] if L > 1 else self._held_hist
+        self._calm = bool(self._req_hist.min() >= 1.0 and (L == 1 or self._held_hist.min() >= 1.0))
 
         delayed = np.concatenate([self._delay, x], axis=1)
         out, self._delay = delayed[:, :n], delayed[:, n:]
@@ -281,13 +289,13 @@ class FxChain:
         self._reverb.wet_level = p.reverb * 0.5       # JUCE glides this internally
         y = self._reverb.process(y.astype(np.float32), self.sr, reset=False)
 
-        phase = self._lfo_phase + self._lfo_step * np.arange(1, n + 1)
-        self._lfo_phase = float(phase[-1] % (2 * math.pi))
+        turned = self._lfo_phase
+        self._lfo_phase = float((turned + self._lfo_step * n) % (2 * math.pi))
         pan = _glide(self._pan, float(p.eightd), k, n)
         self._pan = float(pan[-1])
         pan = self._mix("eightd", pan, t)
         if pan.max() > 1e-4:
-            lfo = np.sin(phase)
+            lfo = np.sin(turned + self._lfo_step * np.arange(1, n + 1))
             gl = np.sqrt(0.5 * (1 - lfo))
             gr = np.sqrt(0.5 * (1 + lfo))
             y = y * np.stack([1 + (gl - 1) * pan, 1 + (gr - 1) * pan])

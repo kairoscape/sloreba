@@ -12,6 +12,7 @@
 | Space | Play or pause |
 | ← → | Back or forward 5 seconds |
 | N, P | Next or previous song |
+| F | Add the song to your favourites, or take it out |
 | Ctrl+O, Ctrl+Shift+O | Open a song, open a folder |
 | Ctrl+S | Save |
 | Ctrl+M | Floating player |
@@ -19,6 +20,17 @@
 | Ctrl+Q | Quit |
 
 The media keys on your keyboard work too (Windows).
+
+## Folders and favourites
+
+- Sloreba opens with the last folder, at the song and second where you stopped. Press play to go on.
+- The folder button, or the arrow beside the folder's name, lists your favourites and the last eight folders. Each
+  one goes on where you left it.
+- Press the heart to add a song to your favourites. They can come from any folder.
+- Nothing is copied: Sloreba only notes where the songs are. A song that isn't there, for example on a disk that isn't
+  connected, is shown faded and skipped, and works again when it is back.
+- These notes stay on your computer, in `%APPDATA%\Kairoscape` (Windows) or `~/.config/Kairoscape` (Linux).
+  `favourites.m3u8` is an ordinary playlist that other players can open.
 
 ## Your own theme
 

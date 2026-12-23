@@ -17,6 +17,7 @@ import numpy as np
 from pedalboard.io import AudioFile
 
 from .app import NAME
+from .compact import Compact
 from .dsp import EFFECTS, FxChain, Params
 from .stream import Reader, song_times
 
@@ -141,9 +142,37 @@ def load_audio(path: str) -> tuple[np.ndarray, int]:
         raise SongError("This one is too long for this computer's memory.") from None
 
 
+def compact(path: str, audio: np.ndarray) -> np.ndarray | Compact:
+    """The song in half the memory, unless its file holds more than 16 bits a sample: then as it is."""
+    info = None
+    try:
+        from mutagen import File as TagFile
+
+        info = getattr(TagFile(path), "info", None)
+    except Exception:  # noqa: BLE001 - odd tags
+        pass
+    bits = getattr(info, "bits_per_sample", 0) or 0
+    unsure = not bits and Path(path).suffix.lower() in (".wav", ".flac", ".aif", ".aiff")
+    if bits > 16 or unsure or "lossless" in str(getattr(info, "codec_name", "")).lower():
+        return audio
+    return Compact(audio)
+
+
+GONE = "The file isn't there right now."       # moved, deleted, or on a disk that isn't connected
+_NOT_FOR_PEDALBOARD = {".m4a", ".aac", ".opus", ".webm"}
+
+
 def _decode(path: str) -> tuple[np.ndarray, int]:
     if not os.path.isfile(path):
-        raise SongError("The file isn't there any more.")
+        raise SongError(GONE)
+    if Path(path).suffix.lower() in _NOT_FOR_PEDALBOARD:
+        try:
+            if (got := _av_decode(path)) is not None and got[0].shape[1]:
+                return got
+        except MemoryError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the others may still manage
+            print(f"_av_decode can't read {path}: {exc}", file=sys.stderr)
     guess = None
     try:
         with AudioFile(path) as f:
@@ -361,6 +390,17 @@ def folder_songs(folder: str | Path, recursive: bool = True) -> list[str]:
     return [str(p) for p in found]
 
 
+def spot(songs: list[str], song: str, folder: str) -> int:
+    """Where a song is in its folder's list. If it is gone: the one that comes after it."""
+    if song in songs:
+        return songs.index(song)
+    try:
+        key = _natural_key(Path(song), Path(folder))
+        return next((i for i, p in enumerate(songs) if _natural_key(Path(p), Path(folder)) > key), 0)
+    except (ValueError, TypeError):                  # another folder, or names that can't be compared
+        return 0
+
+
 # --- library -------------------------------------------------------------------------------
 @dataclass
 class Song:
@@ -443,7 +483,7 @@ def unique_path(folder: Path, name: str) -> Path:
 
 
 def render(
-    audio: np.ndarray,
+    audio: np.ndarray | Compact,
     sr: int,
     p: Params,
     progress: Callable[[float], None] | None = None,

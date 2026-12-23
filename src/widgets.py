@@ -8,6 +8,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
 from .app import ROOT
+from .compact import part
 from .themes import Theme
 
 # The colours in use. Painted widgets read C when they draw, so switching theme (set_theme) and
@@ -389,6 +390,9 @@ _ICONS = {
                 '13.54 18.42L13.22 21.12L10.78 21.12L10.46 18.42L8.55 17.63L6.42 19.31L4.69 17.58L6.37 15.45L'
                 '5.58 13.54L2.88 13.22L2.88 10.78L5.58 10.46L6.37 8.55L4.69 6.42L6.42 4.69L8.55 6.37z"/>'
                 '<path d="M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z"/>',
+    "heart": '<path d="M12 20.3C7 16.4 3.2 13.1 3.2 9.2A4.7 4.7 0 0 1 7.9 4.5c1.7 0 3.2.9 4.1 2.3'
+             '.9-1.4 2.4-2.3 4.1-2.3A4.7 4.7 0 0 1 20.8 9.2c0 3.9-3.8 7.2-8.8 11.1z"/>',
+    "down": '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
     "chevron": '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
     "win_min": '<path d="M4 12h16"/>',
     "win_max": '<path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
@@ -398,17 +402,19 @@ _ICONS = {
 }
 
 
-def draw_icon(p: QtGui.QPainter, name: str, color: str, at: QtCore.QRectF, weight: float = 1.8) -> None:
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" '
+def draw_icon(p: QtGui.QPainter, name: str, color: str, at: QtCore.QRectF, weight: float = 1.8,
+              full: bool = False) -> None:
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="{color if full else "none"}" stroke="{color}" '
            f'stroke-width="{weight}" stroke-linecap="round" stroke-linejoin="round">{_ICONS[name]}</g></svg>')
     QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p, at)
 
 
 class IconButton(QtWidgets.QAbstractButton):
-    """A quiet round button with a line icon. Checked: in the accent colour, with a dot below."""
+    """A quiet round button with a line icon. Checked: in the accent colour, with a dot below, or filled."""
 
-    def __init__(self, icon: str, name: str, size: int = 36, parent=None) -> None:
+    def __init__(self, icon: str, name: str, size: int = 36, parent=None, fills: bool = False) -> None:
         super().__init__(parent)
+        self._fills = fills
         self._icon = icon
         self._on = False
         self._ring = False
@@ -441,8 +447,9 @@ class IconButton(QtWidgets.QAbstractButton):
             p.drawEllipse(self.rect().adjusted(1, 1, -2, -2))
         color = C["accent"] if self._on else C["text"] if self.underMouse() else C["muted"]
         side = round(w * 0.56)
-        draw_icon(p, self._icon, color, QtCore.QRectF((w - side) / 2, (w - side) / 2, side, side))
-        if self._on:
+        draw_icon(p, self._icon, color, QtCore.QRectF((w - side) / 2, (w - side) / 2, side, side),
+                  full=self._on and self._fills)
+        if self._on and not self._fills:
             p.setPen(QtCore.Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(C["accent"]))
             p.drawEllipse(QtCore.QPointF(w / 2, w - 3.5), 1.8, 1.8)
@@ -616,11 +623,30 @@ class VolumeButton(IconButton):
 
 
 class TrackList(QtWidgets.QListWidget):
-    """The album list. Keeps only the keys that move through it, so Space still plays/pauses."""
+    """The album list. Keeps only the keys that move through it, so Space still plays/pauses. The heart at
+    the right end of a row is a button of its own."""
+
+    heart = QtCore.Signal(int)
+    HEART = 34                                   # width of that button
 
     MINE = {QtCore.Qt.Key.Key_Up, QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Home, QtCore.Qt.Key.Key_End,
             QtCore.Qt.Key.Key_PageUp, QtCore.Qt.Key.Key_PageDown, QtCore.Qt.Key.Key_Return,
             QtCore.Qt.Key.Key_Enter}
+
+    def _heart_at(self, e) -> int:
+        """The row whose heart is under the mouse, or -1."""
+        at = e.position().toPoint()
+        return self.indexAt(at).row() if at.x() >= self.viewport().width() - self.HEART else -1
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        row = self._heart_at(e) if e.button() == QtCore.Qt.MouseButton.LeftButton else -1
+        if row >= 0:
+            self.heart.emit(row)
+        else:
+            super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+        self.mousePressEvent(e) if self._heart_at(e) >= 0 else super().mouseDoubleClickEvent(e)
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
         if e.key() in self.MINE:
@@ -629,7 +655,7 @@ class TrackList(QtWidgets.QListWidget):
             e.ignore()
 
 
-def loudness(audio: np.ndarray, buckets: int = 480) -> np.ndarray:
+def loudness(audio, buckets: int = 480) -> np.ndarray:
     """How loud each part of the song is, 0 to 1. Part by part: working on a whole song at once takes
     more memory than the song."""
     size = audio.shape[1] // buckets
@@ -637,8 +663,8 @@ def loudness(audio: np.ndarray, buckets: int = 480) -> np.ndarray:
         return np.zeros(0)
     out = np.empty(buckets, np.float32)
     for i in range(buckets):
-        part = np.abs(audio[:, i * size:(i + 1) * size]).max(axis=0)
-        out[i] = np.sqrt(np.square(part, out=part).mean())
+        level = np.abs(part(audio, i * size, (i + 1) * size)).max(axis=0)
+        out[i] = np.sqrt(np.square(level, out=level).mean())
     return out / (out.max() or 1.0)
 
 
