@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 (not released yet)
+
+- **New versions are hard to miss.** A card with what is new and an *Update* button, instead of a line of small text.
+- **What's new.** A page with the release notes, for the new version and, in Settings, for the one you have.
+- **Looks for new versions by itself.** Once a day, without asking first. You can turn it off in Settings.
+- **Settings says where you stand:** the newest version, a new one, or no answer from GitHub.
+- **After an update** Sloreba says once that it worked.
+
 ## 0.12.0 (2026-12-23)
 
 - **Goes on where you stopped.** Sloreba opens with your last folder, at the same song and second. It waits for you to

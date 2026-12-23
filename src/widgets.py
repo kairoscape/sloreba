@@ -39,6 +39,7 @@ QLabel[role="title"] {{ font-size: 25px; font-weight: 700; }}
 QLabel[role="album"] {{ font-size: 17px; font-weight: 700; }}
 QLabel[role="mini"] {{ font-size: 15px; font-weight: 700; }}
 QLabel[role="muted"] {{ color: {c['muted']}; font-size: 13px; font-weight: 600; }}
+QLabel[role="good"] {{ color: {c['accent']}; }}
 QLabel[role="error"] {{ color: {c['error']}; }}
 
 QPushButton {{
@@ -81,6 +82,7 @@ QLineEdit:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['acce
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView {{ background: {c['menu']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
+QFrame#update {{ background: {c['chip_on_bg']}; border: 1px solid {c['chip_on_edge']}; border-radius: 20px; }}
 QFrame#editor {{ background: {c['surface_hi']}; border-radius: 14px; }}
 QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{ padding: 5px 8px; }}
 QFrame#editor QDoubleSpinBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
@@ -393,6 +395,8 @@ _ICONS = {
     "heart": '<path d="M12 20.3C7 16.4 3.2 13.1 3.2 9.2A4.7 4.7 0 0 1 7.9 4.5c1.7 0 3.2.9 4.1 2.3'
              '.9-1.4 2.4-2.3 4.1-2.3A4.7 4.7 0 0 1 20.8 9.2c0 3.9-3.8 7.2-8.8 11.1z"/>',
     "down": '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
+    "update": '<path d="M12 4v11M7 10.5l5 5 5-5M5.5 20h13"/>',
+    "tick": '<path d="M5.5 12.5l4.5 4.500 8.500-9.500"/>',
     "chevron": '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
     "win_min": '<path d="M4 12h16"/>',
     "win_max": '<path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',

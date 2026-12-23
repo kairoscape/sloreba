@@ -34,7 +34,7 @@ class AboutDialog(QtWidgets.QDialog):
         lay.addSpacing(8)
         words = QtWidgets.QLabel(
             f"{TAGLINE} It works offline. All it ever asks the internet is whether "
-            "there is a new version, if you want that.\n\n"
+            "there is a new version. You can turn that off in the settings.\n\n"
             "Free software under the GNU GPL, version 3 or later. It uses Qt, Rubber Band, pedalboard "
             "and other open source libraries.")
         words.setWordWrap(True)

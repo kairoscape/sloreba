@@ -47,7 +47,9 @@ $p = Start-Process $Installer '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
 if (-not $p.WaitForExit(180000)) { throw 'The first installer never finished' }
 "installed $((Get-Item "$app\Sloreba.exe").VersionInfo.ProductVersion.Trim())"
 $old = Start-Process "$app\Sloreba.exe" -PassThru
-Press-Button $old.Id 'Yes' 60
+if ([version](Get-Item "$app\Sloreba.exe").VersionInfo.ProductVersion.Trim() -lt [version]'0.13.0') {
+  Press-Button $old.Id 'Yes' 60                       # it still asked before looking for new versions
+}
 Press-Button $old.Id 'Update' 60
 Press-Button $old.Id 'Restart Sloreba' 300
 if (-not $old.WaitForExit(120000)) { Save-Screen 'failed'; throw 'The old copy did not close' }

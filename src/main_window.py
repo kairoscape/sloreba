@@ -54,7 +54,8 @@ from .settings import (
 from .settings_window import SettingsDialog
 from .themes import Theme
 from .tray import Tray
-from .updates import UpdateLine, Updates
+from .update_screen import UpdateCard, UpdateDialog
+from .updates import Updates
 from .widgets import (
     C, ElidedLabel, Emblem, FlowLayout, IconButton, MomentLane, MoreButton, Panel, PlayButton, SidePanel,
     SkipButton, SliderRow, TimeEdit, Toggle, TrackList, VolumeButton, Waveform, current_style, draw_icon, loudness,
@@ -488,8 +489,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         scroll.setWidget(page)
         scroll.viewport().setAutoFillBackground(False)
         stage.addWidget(scroll, 1)
-        self.update_line = UpdateLine(self.updates, central)
-        stage.addWidget(self.update_line)
+        self.update_card = UpdateCard(self.updates, central)
+        self.updates.wanted.connect(self._show_news)
+        stage.addWidget(self.update_card)
         root = QtWidgets.QVBoxLayout(page)
         root.setContentsMargins(8, 4, 8, 14)
         root.setSpacing(14)
@@ -896,6 +898,11 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         run(SettingsDialog(self if self.isVisible() else None, lambda: self.theme, self._apply_theme, self._keep_theme,
                            self._set_mode, self._about, self.tray.stay.setChecked if self.tray is not None else None,
                            self.updates))
+
+    def _show_news(self, new: bool) -> None:
+        dialog = UpdateDialog(self if self.isVisible() else None, self.updates, new)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

@@ -51,9 +51,9 @@ For more control, add `"dark": {…}` or `"light": {…}` with any of the colour
 
 ## New versions
 
-If you say yes, Sloreba asks GitHub once a day for the newest version number. GitHub sees your internet address, as
-with any website; nothing about you or your music is sent. If you say no, Sloreba never goes online. You can change
-this in Settings.
+Sloreba asks GitHub once a day for the newest version, and shows a card when there is one. *What's new* lists the
+changes. GitHub sees your internet address, as with any website; nothing about you or your music is sent. To turn it
+off: *Settings > Look for new versions*. Sloreba then never goes online by itself.
 
 - **Windows:** *Update* downloads the installer, compares it with the checksum GitHub lists, and installs it
   when you press *Restart Sloreba*.

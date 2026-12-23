@@ -97,6 +97,7 @@ class Sandbox:
             mock.patch.object(player_module, "_refresh_devices", lambda: None),
             mock.patch.object(player_module, "SILENT_FOR", 0.2),
             mock.patch.object(player_module, "LOOK_EVERY", 0.05),
+            mock.patch("src.updates.LATEST", "http://127.0.0.1:9/"),     # the tests never ask the real GitHub
             mock.patch("src.default_device.current", lambda: self.card.name),
             mock.patch("src.tray.Tray.available", staticmethod(lambda: False)),
             mock.patch("src.media_keys.MediaKeys.start", lambda self: None),

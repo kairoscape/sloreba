@@ -1,4 +1,5 @@
-"""New versions: asks GitHub once a day, if you said yes to that, and shows a quiet line when there is one.
+"""New versions: asks GitHub once a day, unless you turned that off in the settings. What people see of it
+is in update_screen.py.
 
 There is no server of our own. GitHub sees the computer's internet address, as with any website, and
 nothing else is sent. The installed Windows app can fetch and start the new installer itself;
@@ -19,12 +20,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
+from PySide6 import QtCore, QtGui, QtNetwork
 
 from . import settings
 from .about import log_folder
 from .app import NAME, URL, VERSION
-from .widgets import plain, set_role
 
 LATEST = URL.replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest"
 PAGE = f"{URL}/releases/latest"
@@ -32,6 +32,7 @@ FILE = f"{URL}/releases/download/v{{0}}/{NAME}-Setup-{{0}}.exe"
 A_DAY = 24 * 3600
 AN_HOUR = 3600 * 1000                        # milliseconds
 SOON = 10_000                                # after starting: the first song goes first
+NOTES = 8000                                 # letters of release notes worth keeping
 MOST = 1 << 20                               # bytes of an answer from GitHub worth reading (normally 10 kB)
 
 
@@ -82,12 +83,14 @@ def _checksum(path: Path) -> str:
 
 
 class Updates(QtCore.QObject):
-    """state: "" (nothing to say), "ask", "found", "failed", or one of UNDER_WAY."""
+    """state: "" (nothing to say), "found", "failed", "updated" (this is the first start of a new version),
+    or one of UNDER_WAY."""
 
     UNDER_WAY = ("getting", "ready", "waiting", "installing")
 
     changed = QtCore.Signal()
     looked = QtCore.Signal(str)              # after check_now(): "new", "same", "busy" or "failed"
+    wanted = QtCore.Signal(bool)             # show what is new: in the new version, or (False) in this one
     _way = QtCore.Signal(object)             # how to reach the internet from here
 
     def __init__(self, busy: Callable[[], bool], parent=None) -> None:
@@ -100,8 +103,9 @@ class Updates(QtCore.QObject):
         self._way.connect(self._go)
         self._file = None
         self.got = self.size = 0
-        self.version = settings.get("updates/found")
-        self.state = "ask" if settings.get("updates/check") == "ask" else ""
+        self.version, self.notes = settings.get("updates/found"), settings.get("updates/notes")
+        self.installer = int(size) if (size := settings.get("updates/size")).isdecimal() else 0
+        self.state = "updated" if self._is_new_here() else ""
         if self.on:
             self._show_found()
         self._path: Path | None = None       # the installer, once it is here
@@ -110,7 +114,19 @@ class Updates(QtCore.QObject):
         self._timer.timeout.connect(self._maybe_look)
         self._again = QtCore.QTimer(self, singleShot=True)
         self._again.timeout.connect(self.install)
-        QtCore.QTimer.singleShot(SOON, self, self._begin)
+        self._first = QtCore.QTimer(self, singleShot=True)
+        self._first.timeout.connect(self._begin)
+        self._first.start(SOON)
+
+    @staticmethod
+    def _is_new_here() -> bool:
+        """Is this the first start after an update? Not after installing it for the first time."""
+        before = settings.get("updates/ran")
+        if before == VERSION:
+            return False
+        settings.put("updates/ran", VERSION)
+        # Before 0.13 only the version it was about to get was written down.
+        return newer(VERSION, before) or (not before and settings.get("updates/found") == VERSION)
 
     def _begin(self) -> None:
         _clear_folder()
@@ -120,11 +136,11 @@ class Updates(QtCore.QObject):
 
     @property
     def on(self) -> bool:
-        return settings.get("updates/check") == "on"
+        return settings.get("updates/check") != "off"
 
     def set_on(self, on: bool) -> None:
         settings.put("updates/check", "on" if on else "off")
-        if self.state in ("ask", "found"):
+        if self.state == "found":
             self._set("")
         if on:
             self._timer.start(AN_HOUR)
@@ -181,12 +197,16 @@ class Updates(QtCore.QObject):
         if release is None:
             return "failed"                  # offline, perhaps: the next look is in an hour
         settings.put("updates/last", str(int(time.time())))
-        self.version = release["version"]
-        settings.put("updates/found", self.version)
-        if self.state in ("found", "failed"):
+        self._keep(release)
+        if self.state in ("found", "failed") or (self.state == "updated" and newer(self.version)):
             self._set("")
         self._show_found()
         return "new" if newer(self.version) else "same"
+
+    def _keep(self, release: dict) -> None:
+        self.version, self.notes, self.installer = release["version"], release["notes"], release["size"]
+        for key, value in (("found", self.version), ("notes", self.notes), ("size", self.installer)):
+            settings.put(f"updates/{key}", value)
 
     def _get(self, address: str) -> QtNetwork.QNetworkReply:
         request = QtNetwork.QNetworkRequest(QtCore.QUrl(address))
@@ -279,7 +299,8 @@ class Updates(QtCore.QObject):
         if release is None or not newer(release["version"]) or not release["sha256"]:
             self._failed("GitHub gave no usable answer")
             return
-        self.version, self.size = release["version"], release["size"]
+        self._keep(release)
+        self.size = release["size"]
         path = _folder() / f"{NAME}-Setup-{self.version}.exe"
         if _checksum(path) == release["sha256"]:                # fetched earlier
             self._path = path
@@ -352,6 +373,7 @@ class Updates(QtCore.QObject):
 
     def stop(self) -> None:
         """The app is closing."""
+        self._first.stop()
         self._timer.stop()
         self._again.stop()
         self._stop_reply()
@@ -359,7 +381,7 @@ class Updates(QtCore.QObject):
 
 
 def _read(answer: bytes) -> dict | None:
-    """Version, and size and checksum of the installer. None if this isn't what GitHub normally says."""
+    """Version, notes, and size and checksum of the installer. None if this isn't what GitHub normally says."""
     try:
         release = json.loads(answer)
         version = release["tag_name"].removeprefix("v")
@@ -367,7 +389,8 @@ def _read(answer: bytes) -> dict | None:
             return None
         setup = next((a for a in release["assets"] if a["name"] == f"{NAME}-Setup-{version}.exe"), {})
         checksum = re.fullmatch(r"sha256:([0-9a-f]{64})", setup.get("digest") or "")
-        return {"version": version, "size": int(setup.get("size") or 0), "sha256": checksum[1] if checksum else ""}
+        return {"version": version, "notes": str(release.get("body") or "")[:NOTES],
+                "size": int(setup.get("size") or 0), "sha256": checksum[1] if checksum else ""}
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -382,57 +405,3 @@ def _start(installer: Path) -> None:
 
 def open_page() -> None:
     QtGui.QDesktopServices.openUrl(QtCore.QUrl(PAGE))
-
-
-class UpdateLine(QtWidgets.QWidget):
-    """One quiet line at the bottom of the window. Not there when there is nothing to say."""
-
-    def __init__(self, updates: Updates, parent=None) -> None:
-        super().__init__(parent)
-        self.updates = updates
-        row = QtWidgets.QHBoxLayout(self)
-        row.setContentsMargins(20, 6, 20, 12)
-        row.setSpacing(14)
-        self.text = plain(role="muted")
-        self.yes, self.no = self._link(), self._link()
-        row.addStretch(1)
-        for w in (self.text, self.yes, self.no):
-            row.addWidget(w)
-        row.addStretch(1)
-        self._yes = self._no = lambda: None
-        self.yes.clicked.connect(lambda: self._yes())
-        self.no.clicked.connect(lambda: self._no())
-        updates.changed.connect(self.show_state)
-        self.show_state()
-
-    @staticmethod
-    def _link() -> QtWidgets.QPushButton:
-        b = set_role(QtWidgets.QPushButton(), "kind", "link")
-        b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        b.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)        # after a click, Space still plays
-        return b
-
-    def show_state(self) -> None:
-        u = self.updates
-        new = f"{NAME} {u.version}"
-        mb = f"{u.got / 1e6:.0f} of {u.size / 1e6:.0f} MB" if u.size else "…"
-        text, yes, no = {
-            "": ("", None, None),
-            "ask": (f"Should {NAME} tell you about new versions?",
-                    ("Yes", lambda: u.set_on(True)), ("No", lambda: u.set_on(False))),
-            "found": (f"{new} is out.",
-                      ("Update" if can_install() else "Download", u.update), ("Skip this one", u.skip)),
-            "getting": (f"Getting {new}: {mb}", None, ("Cancel", u.cancel)),
-            "ready": (f"{new} is ready.", (f"Restart {NAME}", u.install), ("Later", u.hide)),
-            "waiting": ("The update starts when your song is saved.", None, ("Cancel", u.cancel)),
-            "installing": (f"Installing. {NAME} opens again in a moment.", None, None),
-            "failed": ("The update didn't work.", ("Open the download page", open_page), ("Not now", u.hide)),
-        }[u.state]
-        if self.text.text() != text:
-            self.text.setText(text)
-        for b, what in ((self.yes, yes), (self.no, no)):
-            if what is not None and b.text() != what[0]:
-                b.setText(what[0])
-            b.setVisible(what is not None)
-        self._yes, self._no = (what[1] if what else lambda: None for what in (yes, no))
-        self.setVisible(bool(text))

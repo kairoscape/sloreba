@@ -332,6 +332,7 @@ class PlacesTest(unittest.TestCase):
         self.assertTrue(pump(lambda: w._path == songs[3] and w._target is None))
         look()
         self.assertEqual((w._queue, w._index), ([songs[2], songs[3], new], 1))
+        self.assertTrue(pump(lambda: not main_window._running))    # Windows keeps a file that is being read
         shutil.rmtree(self.folder("A"))                        # everything
         look()
         self.assertTrue(w.player.is_playing)

@@ -14,9 +14,10 @@ from collections.abc import Callable
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import settings, themes
+from .app import NAME, VERSION
 from .frame import title_bar_dark
 from .themes import Theme
-from .updates import Updates
+from .updates import Updates, newer
 from .widgets import C, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
 
 HAND = QtCore.Qt.CursorShape.PointingHandCursor
@@ -180,19 +181,27 @@ class SettingsDialog(Dialog):
         self._updates = updates
         lay.addSpacing(4 if stay is not None else 12)
         news = QtWidgets.QHBoxLayout()
-        self.tell = Toggle("Tell me about new versions")
+        self.tell = Toggle("Look for new versions")
         self.tell.setChecked(updates.on)
         self.tell.setToolTip("Asks GitHub once a day. Nothing about you or your music is sent.")
         self.tell.toggled.connect(updates.set_on)
         news.addWidget(self.tell)
         news.addStretch(1)
-        self.check_btn = button("Check now", "link", self._check)
+        lay.addLayout(news)
+        news = QtWidgets.QHBoxLayout()
+        self.version = plain(role="muted")
+        news.addWidget(self.version)
+        news.addStretch(1)
+        self.check_btn = button("", "", self._check)
         news.addWidget(self.check_btn)
         lay.addLayout(news)
+        self._say("new" if newer(updates.version) else "")
         updates.looked.connect(self._looked)
         lay.addSpacing(10)
         last = QtWidgets.QHBoxLayout()
+        last.setSpacing(18)
         last.addWidget(button("About Sloreba", "link", about))
+        last.addWidget(button("What's new", "link", lambda: self._news(False)))
         last.addStretch(1)
         done = QtWidgets.QPushButton("Done")
         done.setCursor(HAND)
@@ -206,20 +215,41 @@ class SettingsDialog(Dialog):
         done.setFocus()
 
     def _check(self) -> None:
-        if self.check_btn.property("new"):                   # it says "Get 1.2.3" by now
-            self.accept()
-            self._updates.update()
+        if self._answer == "new":
+            self._news(True)
             return
         self.check_btn.setEnabled(False)
         self.check_btn.setText("Checking…")
         self._updates.check_now()
 
+    def _news(self, new: bool) -> None:
+        """What is new. In place of this window, not on top of it."""
+        self.accept()
+        self._updates.wanted.emit(new)
+
     def _looked(self, answer: str) -> None:
         self.check_btn.setEnabled(True)
-        self.check_btn.setProperty("new", answer == "new")
-        self.check_btn.setText({"new": f"Get {self._updates.version}", "same": "This is the newest version",
-                                "busy": "Already on its way",
-                                "failed": "No answer. Try again"}[answer])
+        self._say(answer)
+        if answer == "new" and self.isVisible():             # asked for: show it at once
+            self._news(True)
+
+    def _say(self, answer: str) -> None:
+        """Where it stands. A new version must not look like just another line of text."""
+        self._answer = answer
+        text, role, what = {
+            "": (f"You have {NAME} {VERSION}", "muted", "Check now"),
+            "same": (f"✓  {VERSION} is the newest version", "good", "Check again"),
+            "new": (f"{NAME} {self._updates.version} is here", "good", "See what's new"),
+            "busy": ("The new version is on its way", "good", "Check again"),
+            "failed": ("GitHub didn't answer. Are you online?", "error", "Try again"),
+        }[answer]
+        self.version.setText(text)
+        self.check_btn.setText(what)
+        set_role(self.version, "role", role)
+        set_role(self.check_btn, "kind", "primary" if answer == "new" else "")
+        for w in (self.version, self.check_btn):             # the style looks at these only once by itself
+            w.style().unpolish(w)
+            w.style().polish(w)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

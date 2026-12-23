@@ -1,4 +1,5 @@
-"""New versions: asking once, the quiet line, and fetching the installer. GitHub is a small server in here."""
+"""New versions: looking for them, the card and the page, and fetching the installer.
+GitHub is a small server in here."""
 
 from __future__ import annotations
 
@@ -14,13 +15,25 @@ from unittest import mock
 
 from PySide6 import QtCore, QtNetwork, QtWidgets
 
-from src import settings, updates
+from src import settings, update_screen, updates
 from src.settings_window import SettingsDialog
 
 from .fakes import Sandbox, app, pump
 
 START = updates._start                        # the real one: the tests below replace it
 SETUP = b"MZ pretend installer " * 20000
+NOTES = """Sloreba now sings.\r
+\r
+- **It sings.** Press `S` and it [sings](https://example.org/x).\r
+- **Slower without *Keep pitch*** takes less <b>time</b>.
+- **Two lines.** The first
+  and the second.
+
+**On 0.11?** Update from inside the app.
+
+### Download
+- **Windows:** the installer
+"""
 
 
 class GitHub(ThreadingHTTPServer):
@@ -31,6 +44,7 @@ class GitHub(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Answer)
         self.version, self.setup, self.digest = "99.1.0", SETUP, hashlib.sha256(SETUP).hexdigest()
+        self.notes = NOTES
         self.answer: bytes | None = None
         self.asked: list = []
         self.hold = threading.Event()
@@ -48,7 +62,8 @@ class Answer(BaseHTTPRequestHandler):
         hub.asked.append((self.path, dict(self.headers)))
         if self.path == "/latest":
             name = f"Sloreba-Setup-{hub.version}.exe"
-            body = hub.answer if hub.answer is not None else json.dumps({"tag_name": f"v{hub.version}", "assets": [
+            body = hub.answer if hub.answer is not None else json.dumps({
+                "tag_name": f"v{hub.version}", "body": hub.notes, "assets": [
                 {"name": "SHA256SUMS.txt", "size": 3, "digest": "sha256:" + "0" * 64},
                 {"name": name, "size": len(SETUP), "digest": f"sha256:{hub.digest}"}]}).encode()
         elif self.path == f"/file/{hub.version}":
@@ -88,9 +103,11 @@ class UpdatesTest(unittest.TestCase):
             "_start": lambda path: self.started.append((path, path.read_bytes())),
             "open_page": lambda: self.pages.append(True),
         }.items():
-            p = mock.patch.object(updates, name, value)
-            p.start()
-            self.addCleanup(p.stop)
+            for module in (updates, update_screen):
+                if hasattr(module, name):
+                    p = mock.patch.object(module, name, value)
+                    p.start()
+                    self.addCleanup(p.stop)
 
     def window(self, answer: str = "on"):
         if answer:
@@ -113,26 +130,22 @@ class UpdatesTest(unittest.TestCase):
             with self.subTest(version):
                 self.assertEqual(updates.newer(version, than), expected)
 
-    def test_nothing_is_sent_before_a_yes(self):
+    def test_it_looks_by_itself_until_you_turn_that_off(self):
         w = self.window(answer="")
-        pump(seconds=0.3)
-        self.assertEqual(self.hub.asked, [])
-        self.assertEqual(w.update_line.yes.text(), "Yes")
-        self.assertTrue(w.update_line.isVisible())
-        w.update_line.no.click()
-        pump(seconds=0.2)
-        self.assertEqual(self.hub.asked, [])
-        self.assertFalse(w.update_line.isVisible())
-        again = self.box.window()                            # it never asks twice
-        pump(seconds=0.2)
-        self.assertFalse(again.update_line.isVisible())
-        self.assertEqual(self.hub.asked, [])
-
-    def test_yes_looks_at_once_and_says_nothing_about_you(self):
-        w = self.window(answer="")
-        w.update_line.yes.click()
         self.assertTrue(pump(lambda: w.updates.state == "found"))
-        self.assertIn("99.1.0", w.update_line.text.text())
+        self.dialog(w).tell.click()
+        self.assertEqual((settings.get("updates/check"), w.updates.state), ("off", ""))
+        w.shut_down()
+        settings.put("updates/last", "")
+        self.hub.asked.clear()
+        again = self.box.window()
+        pump(seconds=0.3)
+        self.assertEqual((self.hub.asked, again.updates.state), ([], ""))
+
+    def test_looking_says_nothing_about_you(self):
+        w = self.window(answer="")
+        self.assertTrue(pump(lambda: w.updates.state == "found"))
+        self.assertIn("99.1.0", w.update_card.title._full)
         (path, headers), = self.hub.asked
         self.assertEqual(path, "/latest")
         self.assertEqual({k.lower() for k in headers} - {"host", "connection", "accept-encoding"},
@@ -153,15 +166,19 @@ class UpdatesTest(unittest.TestCase):
 
     def test_still_there_after_a_restart_until_skipped(self):
         w = self.found()
-        self.assertTrue(self.window().update_line.isVisible())
-        w.update_line.no.click()
-        self.assertFalse(w.update_line.isVisible())
-        self.assertFalse(self.window().update_line.isVisible())
+        self.assertTrue(self.window().update_card.isVisible())
+        w.update_card.no.click()                             # not now: back at the next start
+        self.assertFalse(w.update_card.isVisible())
+        w = self.window()
+        self.assertTrue(w.update_card.isVisible())
+        w.updates.skip()
+        self.assertFalse(w.update_card.isVisible())
+        self.assertFalse(self.window().update_card.isVisible())
         self.hub.version = "99.2.0"
         settings.put("updates/last", "")
         later = self.window()
         self.assertTrue(pump(lambda: later.updates.state == "found"))        # the one after that shows again
-        self.assertIn("99.2.0", later.update_line.text.text())
+        self.assertIn("99.2.0", later.update_card.title._full)
 
     def test_nothing_new_or_no_sense_or_no_answer_stays_quiet(self):
         good = {"tag_name": "v99.1.0", "assets": []}
@@ -174,7 +191,7 @@ class UpdatesTest(unittest.TestCase):
                 w = self.window()
                 self.assertTrue(pump(lambda: self.hub.asked))
                 pump(seconds=0.1)
-                self.assertFalse(w.update_line.isVisible())
+                self.assertFalse(w.update_card.isVisible())
 
     def test_a_slow_search_for_a_proxy_does_not_hold_up_the_window(self):
         here, wait = threading.current_thread(), threading.Event()
@@ -199,11 +216,11 @@ class UpdatesTest(unittest.TestCase):
     # --- installing --------------------------------------------------------------------------
     def test_update_fetches_checks_and_starts_the_installer(self):
         w = self.found()
-        w.update_line.yes.click()
+        w.update_card.yes.click()
         self.assertTrue(pump(lambda: w.updates.state == "ready"))
         pump(seconds=0.2)
         self.assertEqual(self.started, [])                   # the music stops only after a click
-        w.update_line.yes.click()
+        w.update_card.yes.click()
         (path, content), = self.started
         self.assertEqual((path.name, content), ("Sloreba-Setup-99.1.0.exe", SETUP))
         self.assertEqual(w.updates.state, "installing")
@@ -225,14 +242,14 @@ class UpdatesTest(unittest.TestCase):
             with self.subTest(name):
                 w = self.found()
                 self.hub.setup = setup
-                w.update_line.yes.click()
+                w.update_card.yes.click()
                 self.assertTrue(pump(lambda: w.updates.state == "failed"), w.updates.state)
                 self.assertEqual(self.started, [])
                 self.assertFalse(self.folder.exists())
-                w.update_line.yes.click()
+                w.update_card.yes.click()
                 self.assertTrue(self.pages.pop())
-                w.update_line.no.click()
-                self.assertFalse(w.update_line.isVisible())
+                w.update_card.no.click()
+                self.assertFalse(w.update_card.isVisible())
 
     def test_a_full_disk_is_said_and_cleaned_up(self):
         class Full:
@@ -258,12 +275,10 @@ class UpdatesTest(unittest.TestCase):
         for leave in ("cancel", "close"):
             with self.subTest(leave):
                 w = self.found()
+                self.hub.hold.clear()                        # the installer stops half way
                 w.updates.update()
-                self.assertTrue(pump(lambda: self.hub.asked[-1][0] == "/latest"))
-                self.assertTrue(pump(lambda: w.updates.size > 0))
-                self.hub.hold.clear()
-                self.assertTrue(pump(lambda: w.updates.state == "getting"))
-                w.update_line.no.click() if leave == "cancel" else w.shut_down()
+                self.assertTrue(pump(lambda: w.updates.got > 0))
+                w.update_card.no.click() if leave == "cancel" else w.shut_down()
                 self.hub.hold.set()
                 pump(seconds=0.2)
                 self.assertEqual(self.started, [])
@@ -271,18 +286,18 @@ class UpdatesTest(unittest.TestCase):
 
     def test_later_fetches_nothing_twice(self):
         w = self.found()
-        w.update_line.yes.click()
+        w.update_card.yes.click()
         self.assertTrue(pump(lambda: w.updates.state == "ready"))
-        w.update_line.no.click()
-        self.assertFalse(w.update_line.isVisible())
+        w.update_card.no.click()
+        self.assertFalse(w.update_card.isVisible())
         w.shut_down()
         again = self.found()                                 # the next day
         pump(seconds=0.1)
         self.hub.asked.clear()
-        again.update_line.yes.click()
+        again.update_card.yes.click()
         self.assertTrue(pump(lambda: again.updates.state == "ready"))
         self.assertEqual([p for p, _h in self.hub.asked], ["/latest"])
-        again.update_line.yes.click()
+        again.update_card.yes.click()
         self.assertEqual(self.started[0][1], SETUP)
 
     def test_a_kept_file_that_was_damaged_is_fetched_again(self):
@@ -303,19 +318,20 @@ class UpdatesTest(unittest.TestCase):
 
     def test_asking_again_half_way_changes_nothing(self):
         w = self.found()
-        d = self.dialog(w)
         w.updates._busy = lambda: True
         w.updates.update()
         self.assertTrue(pump(lambda: w.updates.state == "ready"))
         w.updates.install()
         self.assertEqual(w.updates.state, "waiting")
         self.hub.asked.clear()
-        d.check_btn.click()
-        self.assertEqual(d.check_btn.text(), "Already on its way")
+        answers = []
+        w.updates.looked.connect(answers.append)
+        w.updates.check_now()
+        self.assertEqual(answers, ["busy"])
         w.updates.update()
         pump(seconds=0.2)
         self.assertEqual((w.updates.state, self.hub.asked), ("waiting", []))
-        w.update_line.no.click()
+        w.update_card.no.click()
         self.assertEqual(w.updates.state, "ready")
 
     def test_the_line_never_is_a_window_of_its_own(self):
@@ -330,16 +346,22 @@ class UpdatesTest(unittest.TestCase):
         watch = Watch()
         app().installEventFilter(watch)
         self.addCleanup(app().removeEventFilter, watch)
-        self.window(answer="")
+        self.found()
         self.assertEqual(shown, ["MainWindow"])
+
+    def test_a_closed_window_never_looks(self):
+        with mock.patch.object(updates, "SOON", 100):
+            self.window().shut_down()
+            pump(seconds=0.3)
+        self.assertEqual(self.hub.asked, [])
 
     def test_waits_until_a_song_is_saved(self):
         w = self.found()
         saving = [True]
         w.updates._busy = lambda: saving[0]
-        w.update_line.yes.click()
+        w.update_card.yes.click()
         self.assertTrue(pump(lambda: w.updates.state == "ready"))
-        w.update_line.yes.click()
+        w.update_card.yes.click()
         self.assertEqual(w.updates.state, "waiting")
         pump(seconds=1.2)
         self.assertEqual(self.started, [])
@@ -349,16 +371,68 @@ class UpdatesTest(unittest.TestCase):
     def test_elsewhere_it_opens_the_download_page(self):
         self.on_windows = False
         w = self.found()
-        self.assertEqual(w.update_line.yes.text(), "Download")
-        w.update_line.yes.click()
+        self.assertEqual(w.update_card.yes.text(), "Download")
+        w.update_card.yes.click()
         self.assertEqual((self.pages, w.updates.state), ([True], "found"))
+
+    # --- what is new -------------------------------------------------------------------------
+    def page(self, w) -> update_screen.UpdateDialog:
+        self.assertTrue(pump(lambda: w.findChildren(update_screen.UpdateDialog)))
+        return w.findChildren(update_screen.UpdateDialog)[-1]
+
+    def test_the_notes_are_read(self):
+        intro, points = update_screen.notes(NOTES)
+        self.assertEqual(intro, "Sloreba now sings.")
+        self.assertEqual(points, [("It sings", "Press S and it sings."),
+                                  ("", "Slower without Keep pitch takes less <b>time</b>."),
+                                  ("Two lines", "The first and the second.")])
+        self.assertEqual(update_screen.notes(""), ("", []))
+        many = update_screen.notes("- **A.** " + "x" * 9999 + "\n- b" * 500)[1]
+        self.assertEqual((len(many), len(many[0][1])), (update_screen.MOST_NOTES, update_screen.LONGEST))
+
+    def test_this_version_has_notes(self):
+        """Its part of CHANGELOG.md, which the app shows as What's new."""
+        self.assertTrue(update_screen.notes(update_screen.notes_here())[1])
+
+    def test_the_card_and_the_page_say_what_is_new(self):
+        w = self.found()
+        self.assertEqual(w.update_card.more._full, "It sings · Two lines")
+        w.update_card.news.click()
+        page = self.page(w)
+        labels = [x for x in page.findChildren(QtWidgets.QLabel) if x.text()]
+        self.assertIn("Slower without Keep pitch takes less <b>time</b>.", [x.text() for x in labels])
+        self.assertEqual({x.textFormat() for x in labels}, {QtCore.Qt.TextFormat.PlainText})    # never HTML
+        page.yes.click()
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        self.assertEqual((page.yes.text(), page.bar.isHidden()), ("Restart Sloreba", True))
+        page.yes.click()
+        self.assertTrue(pump(lambda: self.started))
+
+    def test_skipping_on_the_page(self):
+        w = self.found()
+        w.update_card.news.click()
+        self.page(w).skip.click()
+        self.assertEqual((w.updates.state, settings.get("updates/skipped")), ("", "99.1.0"))
+
+    def test_the_first_start_of_a_new_version_says_so_once(self):
+        self.hub.version = updates.VERSION
+        for before, found, expected in (("", "", ""), (updates.VERSION, "", ""), ("0.0.1", "", "updated"),
+                                        ("", updates.VERSION, "updated"), ("99.9.9", "", "")):
+            with self.subTest(before=before, found=found):
+                settings.put("updates/ran", before)
+                settings.put("updates/found", found)
+                w = self.window()
+                self.assertEqual(w.updates.state, expected)
+                pump(seconds=0.2)                            # GitHub has nothing newer: the card stays
+                self.assertEqual(w.updates.state, expected)
+                self.assertEqual(self.window().updates.state, "")
 
     # --- settings ----------------------------------------------------------------------------
     def dialog(self, w) -> SettingsDialog:
         return SettingsDialog(w, lambda: w.theme, w._apply_theme, w._keep_theme, w._set_mode, w._about, None, w.updates)
 
     def test_the_switch(self):
-        w = self.window(answer="")
+        w = self.window(answer="off")
         d = self.dialog(w)
         self.assertFalse(d.tell.isChecked())
         d.tell.click()
@@ -383,7 +457,8 @@ class UpdatesTest(unittest.TestCase):
         d.check_btn.click()
         self.assertFalse(d.check_btn.isEnabled())
         self.assertTrue(pump(d.check_btn.isEnabled))
-        self.assertEqual(d.check_btn.text(), "This is the newest version")
+        self.assertEqual(d.check_btn.text(), "Check again")
+        self.assertIn(f"{updates.VERSION} is the newest", d.version.text())
         self.hub.answer = b"oops"
         d.check_btn.click()
         self.assertTrue(pump(d.check_btn.isEnabled))
@@ -391,26 +466,31 @@ class UpdatesTest(unittest.TestCase):
         self.hub.answer, self.hub.version = None, "99.1.0"
         d.check_btn.click()
         self.assertTrue(pump(d.check_btn.isEnabled))
-        self.assertEqual(d.check_btn.text(), "Get 99.1.0")
+        self.assertEqual((d.version.text(), d.check_btn.text()), ("Sloreba 99.1.0 is here", "See what's new"))
         d.check_btn.click()
         self.assertEqual(d.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        page = self.page(w)
+        self.assertEqual((page.yes.text(), page.skip.isHidden()), ("Update now", False))
+        page.yes.click()
         self.assertTrue(pump(lambda: w.updates.state == "ready"))
 
     def test_check_now_goes_on_when_the_switch_is_turned_off(self):
         w = self.window(answer="on")
         self.assertTrue(pump(lambda: w.updates.state == "found"))
-        w.update_line.no.click()                             # skipped
+        w.updates.skip()
+        w.updates.version = ""                               # as if it hadn't looked yet
         d = self.dialog(w)
         self.hub.hold.clear()
         d.check_btn.click()
         d.tell.click()
         self.hub.hold.set()
         self.assertTrue(pump(d.check_btn.isEnabled))
-        self.assertEqual(d.check_btn.text(), "Get 99.1.0")
+        self.assertEqual(d.check_btn.text(), "See what's new")
 
     def test_no_answer_does_not_bring_a_skipped_version_back(self):
         w = self.found()
-        w.update_line.no.click()
+        w.updates.skip()
+        w.updates.version = ""
         self.hub.answer = b"oops"
         d = self.dialog(w)
         d.check_btn.click()
