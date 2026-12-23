@@ -28,6 +28,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+; Half way through, the old files are gone already: stopping there would leave an app that can't start.
+AllowCancelDuringInstall=no
 ChangesAssociations=yes
 LicenseFile=..\LICENSE
 

@@ -463,7 +463,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         scroll.setWidget(page)
         scroll.viewport().setAutoFillBackground(False)
         stage.addWidget(scroll, 1)
-        self.update_line = UpdateLine(self.updates)
+        self.update_line = UpdateLine(self.updates, central)
         stage.addWidget(self.update_line)
         root = QtWidgets.QVBoxLayout(page)
         root.setContentsMargins(8, 4, 8, 14)

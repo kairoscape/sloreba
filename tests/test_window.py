@@ -229,7 +229,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual((seen[0], sorted(seen)), (2, list(range(6))))
 
     def test_repeat_one_and_all(self):
-        w = self.open(self.album(n=2, seconds=0.5)[1])
+        w = self.open(self.album(n=2, seconds=4)[1])
         settings.put("play/repeat", "one")
         starts = []
         play = w._start_playing

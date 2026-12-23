@@ -218,6 +218,7 @@ class SettingsDialog(Dialog):
         self.check_btn.setEnabled(True)
         self.check_btn.setProperty("new", answer == "new")
         self.check_btn.setText({"new": f"Get {self._updates.version}", "same": "This is the newest version",
+                                "busy": "Already on its way",
                                 "failed": "No answer. Try again"}[answer])
 
     def showEvent(self, event) -> None:  # noqa: N802

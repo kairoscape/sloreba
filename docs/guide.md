@@ -43,8 +43,8 @@ If you say yes, Sloreba asks GitHub once a day for the newest version number. Gi
 with any website; nothing about you or your music is sent. If you say no, Sloreba never goes online. You can change
 this in Settings.
 
-- **Windows:** *Update* downloads the installer, compares it with the checksum GitHub lists, installs it and opens
-  Sloreba again.
+- **Windows:** *Update* downloads the installer, compares it with the checksum GitHub lists, and installs it
+  when you press *Restart Sloreba*.
 - **Portable zip and Linux:** *Download* opens the download page.
 
 ## Downloads

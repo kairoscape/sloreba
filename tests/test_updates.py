@@ -12,12 +12,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from PySide6 import QtNetwork, QtWidgets
+from PySide6 import QtCore, QtNetwork, QtWidgets
 
 from src import settings, updates
 from src.settings_window import SettingsDialog
 
-from .fakes import Sandbox, pump
+from .fakes import Sandbox, app, pump
 
 START = updates._start                        # the real one: the tests below replace it
 SETUP = b"MZ pretend installer " * 20000
@@ -200,7 +200,10 @@ class UpdatesTest(unittest.TestCase):
     def test_update_fetches_checks_and_starts_the_installer(self):
         w = self.found()
         w.update_line.yes.click()
-        self.assertTrue(pump(lambda: self.started))
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        pump(seconds=0.2)
+        self.assertEqual(self.started, [])                   # the music stops only after a click
+        w.update_line.yes.click()
         (path, content), = self.started
         self.assertEqual((path.name, content), ("Sloreba-Setup-99.1.0.exe", SETUP))
         self.assertEqual(w.updates.state, "installing")
@@ -238,7 +241,7 @@ class UpdatesTest(unittest.TestCase):
             close = lambda self: self.write(b"")  # noqa: E731
 
         w = self.found()
-        with mock.patch.object(updates, "open", lambda *_a: Full(), create=True):
+        with mock.patch.object(updates, "open", lambda p, how: Full() if how == "wb" else open(p, how), create=True):
             w.updates.update()
             self.assertTrue(pump(lambda: w.updates.state == "failed"), w.updates.state)
         self.assertEqual(self.started, [])
@@ -266,12 +269,78 @@ class UpdatesTest(unittest.TestCase):
                 self.assertEqual(self.started, [])
                 self.assertFalse(self.folder.exists())
 
+    def test_later_fetches_nothing_twice(self):
+        w = self.found()
+        w.update_line.yes.click()
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        w.update_line.no.click()
+        self.assertFalse(w.update_line.isVisible())
+        w.shut_down()
+        again = self.found()                                 # the next day
+        pump(seconds=0.1)
+        self.hub.asked.clear()
+        again.update_line.yes.click()
+        self.assertTrue(pump(lambda: again.updates.state == "ready"))
+        self.assertEqual([p for p, _h in self.hub.asked], ["/latest"])
+        again.update_line.yes.click()
+        self.assertEqual(self.started[0][1], SETUP)
+
+    def test_a_kept_file_that_was_damaged_is_fetched_again(self):
+        self.folder.mkdir()
+        (self.folder / "Sloreba-Setup-99.1.0.exe").write_bytes(b"half")
+        w = self.found()
+        w.updates.update()
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        self.assertEqual((self.folder / "Sloreba-Setup-99.1.0.exe").read_bytes(), SETUP)
+
+    def test_old_installers_are_cleared_away(self):
+        self.folder.mkdir()
+        for version in (updates.VERSION, "0.1.0", "99.1.0"):
+            (self.folder / f"Sloreba-Setup-{version}.exe").write_bytes(b"x")
+        self.window(answer="off")
+        self.assertTrue(pump(lambda: len(list(self.folder.iterdir())) == 1))
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["Sloreba-Setup-99.1.0.exe"])
+
+    def test_asking_again_half_way_changes_nothing(self):
+        w = self.found()
+        d = self.dialog(w)
+        w.updates._busy = lambda: True
+        w.updates.update()
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        w.updates.install()
+        self.assertEqual(w.updates.state, "waiting")
+        self.hub.asked.clear()
+        d.check_btn.click()
+        self.assertEqual(d.check_btn.text(), "Already on its way")
+        w.updates.update()
+        pump(seconds=0.2)
+        self.assertEqual((w.updates.state, self.hub.asked), ("waiting", []))
+        w.update_line.no.click()
+        self.assertEqual(w.updates.state, "ready")
+
+    def test_the_line_never_is_a_window_of_its_own(self):
+        shown = []
+
+        class Watch(QtCore.QObject):
+            def eventFilter(self, thing, event):  # noqa: N802
+                if (event.type() == QtCore.QEvent.Type.Show and isinstance(thing, QtWidgets.QWidget)
+                        and thing.isWindow()):
+                    shown.append(type(thing).__name__)
+                return False
+        watch = Watch()
+        app().installEventFilter(watch)
+        self.addCleanup(app().removeEventFilter, watch)
+        self.window(answer="")
+        self.assertEqual(shown, ["MainWindow"])
+
     def test_waits_until_a_song_is_saved(self):
         w = self.found()
         saving = [True]
         w.updates._busy = lambda: saving[0]
         w.update_line.yes.click()
-        self.assertTrue(pump(lambda: w.updates.state == "waiting"))
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        w.update_line.yes.click()
+        self.assertEqual(w.updates.state, "waiting")
         pump(seconds=1.2)
         self.assertEqual(self.started, [])
         saving[0] = False
@@ -325,7 +394,28 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual(d.check_btn.text(), "Get 99.1.0")
         d.check_btn.click()
         self.assertEqual(d.result(), QtWidgets.QDialog.DialogCode.Accepted)
-        self.assertTrue(pump(lambda: self.started))
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+
+    def test_check_now_goes_on_when_the_switch_is_turned_off(self):
+        w = self.window(answer="on")
+        self.assertTrue(pump(lambda: w.updates.state == "found"))
+        w.update_line.no.click()                             # skipped
+        d = self.dialog(w)
+        self.hub.hold.clear()
+        d.check_btn.click()
+        d.tell.click()
+        self.hub.hold.set()
+        self.assertTrue(pump(d.check_btn.isEnabled))
+        self.assertEqual(d.check_btn.text(), "Get 99.1.0")
+
+    def test_no_answer_does_not_bring_a_skipped_version_back(self):
+        w = self.found()
+        w.update_line.no.click()
+        self.hub.answer = b"oops"
+        d = self.dialog(w)
+        d.check_btn.click()
+        self.assertTrue(pump(d.check_btn.isEnabled))
+        self.assertEqual(settings.get("updates/skipped"), "99.1.0")
 
 
 if __name__ == "__main__":

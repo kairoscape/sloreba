@@ -63,11 +63,31 @@ def _folder() -> Path:
     return log_folder() / "update"
 
 
+def _clear_folder() -> None:
+    """Remove installers that have done their work. One for a later version waits until it is wanted."""
+    for path in _folder().glob("*"):
+        if not newer(path.stem.rpartition("-")[2]):
+            try:
+                path.unlink()
+            except OSError:
+                pass                         # it may still be closing: next time
+
+
+def _checksum(path: Path) -> str:
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return ""
+
+
 class Updates(QtCore.QObject):
-    """state: "" (nothing to say), "ask", "found", "getting", "waiting", "installing" or "failed"."""
+    """state: "" (nothing to say), "ask", "found", "failed", or one of UNDER_WAY."""
+
+    UNDER_WAY = ("getting", "ready", "waiting", "installing")
 
     changed = QtCore.Signal()
-    looked = QtCore.Signal(str)              # after check_now(): "new", "same" or "failed"
+    looked = QtCore.Signal(str)              # after check_now(): "new", "same", "busy" or "failed"
     _way = QtCore.Signal(object)             # how to reach the internet from here
 
     def __init__(self, busy: Callable[[], bool], parent=None) -> None:
@@ -76,6 +96,7 @@ class Updates(QtCore.QObject):
         self._net: QtNetwork.QNetworkAccessManager | None = None
         self._reply: QtNetwork.QNetworkReply | None = None
         self._then: Callable[[dict | None], None] | None = None      # what to do with GitHub's answer
+        self._by_hand = False                # someone pressed Check now and waits for the answer
         self._way.connect(self._go)
         self._file = None
         self.got = self.size = 0
@@ -88,12 +109,11 @@ class Updates(QtCore.QObject):
         self._timer.setTimerType(QtCore.Qt.TimerType.VeryCoarseTimer)
         self._timer.timeout.connect(self._maybe_look)
         self._again = QtCore.QTimer(self, singleShot=True)
-        self._again.timeout.connect(self._install)
+        self._again.timeout.connect(self.install)
         QtCore.QTimer.singleShot(SOON, self, self._begin)
 
     def _begin(self) -> None:
-        if self._file is None:
-            shutil.rmtree(_folder(), ignore_errors=True)        # the installer that brought this version
+        _clear_folder()
         if self.on:
             self._timer.start(AN_HOUR)
             self._maybe_look()
@@ -112,7 +132,7 @@ class Updates(QtCore.QObject):
             self._maybe_look()
         else:
             self._timer.stop()
-            if self.state == "":
+            if self.state == "" and not self._by_hand:
                 self._stop_reply()           # it was just looking
 
     def _set(self, state: str) -> None:
@@ -129,11 +149,13 @@ class Updates(QtCore.QObject):
         self._set("")
 
     def hide(self) -> None:
-        """Until the next look."""
+        """Until the next look. What is downloaded already is kept."""
         self._set("")
 
     # --- is there a new one? -----------------------------------------------------------------
     def _maybe_look(self) -> None:
+        if self.state in self.UNDER_WAY:
+            return
         try:
             ago = time.time() - float(settings.get("updates/last") or 0)
         except ValueError:
@@ -142,12 +164,18 @@ class Updates(QtCore.QObject):
             self._ask(self._looked)
 
     def check_now(self) -> None:
-        settings.put("updates/skipped", "")
-        if self.state in ("getting", "waiting", "installing"):
-            self.looked.emit("new")
+        if self.state in self.UNDER_WAY:
+            self.looked.emit("busy")
             return
+
+        def answered(release: dict | None) -> None:
+            self._by_hand = False
+            if release is not None:
+                settings.put("updates/skipped", "")             # asked for: show that one again too
+            self.looked.emit(self._looked(release))
         self._stop_reply()
-        self._ask(lambda release: self.looked.emit(self._looked(release)))
+        self._by_hand = True
+        self._ask(answered)
 
     def _looked(self, release: dict | None) -> str:
         if release is None:
@@ -213,6 +241,8 @@ class Updates(QtCore.QObject):
 
     # --- fetch it and install it -------------------------------------------------------------
     def update(self) -> None:
+        if self.state in self.UNDER_WAY:
+            return
         if not can_install():
             open_page()
             return
@@ -222,7 +252,10 @@ class Updates(QtCore.QObject):
         self._ask(self._download)
 
     def cancel(self) -> None:
-        self._again.stop()
+        if self.state == "waiting":
+            self._again.stop()
+            self._set("ready")
+            return
         self._stop_reply()
         self._drop_file()
         self._set("found")
@@ -248,6 +281,10 @@ class Updates(QtCore.QObject):
             return
         self.version, self.size = release["version"], release["size"]
         path = _folder() / f"{NAME}-Setup-{self.version}.exe"
+        if _checksum(path) == release["sha256"]:                # fetched earlier
+            self._path = path
+            self._set("ready")
+            return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._file = open(path, "wb")    # noqa: SIM115
@@ -289,13 +326,14 @@ class Updates(QtCore.QObject):
                 except OSError as exc:
                     self._failed(str(exc))
                     return
+                self._file = None
                 self._path = path
-                self._install()
+                self._set("ready")
         reply.readyRead.connect(more)
         reply.finished.connect(done)
 
-    def _install(self) -> None:
-        """The installer closes this app, replaces it and opens it again."""
+    def install(self) -> None:
+        """The installer closes this app, replaces it and opens it again. Only after a click: the music stops."""
         if self.state == "installing":
             self._failed("the installer didn't close this copy")
             return
@@ -317,8 +355,7 @@ class Updates(QtCore.QObject):
         self._timer.stop()
         self._again.stop()
         self._stop_reply()
-        if self.state in ("getting", "waiting"):
-            self._drop_file()
+        self._drop_file()
 
 
 def _read(answer: bytes) -> dict | None:
@@ -386,6 +423,7 @@ class UpdateLine(QtWidgets.QWidget):
             "found": (f"{new} is out.",
                       ("Update" if can_install() else "Download", u.update), ("Skip this one", u.skip)),
             "getting": (f"Getting {new}: {mb}", None, ("Cancel", u.cancel)),
+            "ready": (f"{new} is ready.", (f"Restart {NAME}", u.install), ("Later", u.hide)),
             "waiting": ("The update starts when your song is saved.", None, ("Cancel", u.cancel)),
             "installing": (f"Installing. {NAME} opens again in a moment.", None, None),
             "failed": ("The update didn't work.", ("Open the download page", open_page), ("Not now", u.hide)),

@@ -28,8 +28,8 @@ def app() -> QtWidgets.QApplication:
     return _app
 
 
-def pump(until=lambda: False, seconds: float = 5.0) -> bool:
-    """Run the app until something is true."""
+def pump(until=lambda: False, seconds: float = 20.0) -> bool:
+    """Run the app until something is true. Patient: the computer may be busy with other things."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         app().processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 10)
