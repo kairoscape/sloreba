@@ -1,0 +1,50 @@
+# Guide
+
+## Files
+
+- Plays MP3, FLAC, WAV, OGG, M4A, AAC, OPUS, WMA and AIFF. It can't open protected files from streaming apps.
+- Saves 320 kbps MP3 to `Music/Sloreba`. You can choose another folder.
+
+## Keys
+
+| Key | |
+|---|---|
+| Space | Play or pause |
+| ← → | Back or forward 5 seconds |
+| N, P | Next or previous song |
+| Ctrl+O, Ctrl+Shift+O | Open a song, open a folder |
+| Ctrl+S | Save |
+| Ctrl+M | Floating player |
+| Ctrl+, | Settings |
+| Ctrl+Q | Quit |
+
+The media keys on your keyboard work too (Windows).
+
+## Your own theme
+
+Make one in Settings, or write a small text file and put it in the *Themes folder* that Settings opens. Only `accent`
+is needed.
+
+```json
+{
+  "name": "Ocean",
+  "accent": "#2DD4BF",
+  "accent2": "#38BDF8",
+  "background": "#0B1220"
+}
+```
+
+For more control, add `"dark": {…}` or `"light": {…}` with any of the colours in
+[ice.json](../assets/themes/ice.json).
+
+## Downloads
+
+- There is also a portable zip for Windows, and a `.tar.gz` for Linux: unpack it and run `./install.sh` to add
+  Sloreba to your app menu.
+- Linux needs a 64-bit Intel or AMD computer with Ubuntu 22.04 or something as new.
+- `SHA256SUMS.txt` lets you check that a download is the real file.
+
+## Linux desktops
+
+- Some (GNOME) show no tray icon without an extension; closing the window then quits.
+- On Wayland, the floating player may not stay on top.

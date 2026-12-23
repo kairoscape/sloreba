@@ -29,7 +29,7 @@ Use generated tones in tests, never real songs.
 
 ## Adding a theme
 
-Make one in the app (Settings, *Make your own*), or write the file by hand: the README shows how. To offer it to
+Make one in the app (Settings, *Make your own*), or write the file by hand: [the guide](docs/guide.md#your-own-theme) shows how. To offer it to
 everyone, copy it from your themes folder to `assets/themes/` as `your-theme.json` and open a pull request. The
 tests check that text stays readable on it, dark and light.
 
