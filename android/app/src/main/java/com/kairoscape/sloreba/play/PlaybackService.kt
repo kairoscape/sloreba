@@ -1,5 +1,8 @@
 package com.kairoscape.sloreba.play
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
@@ -61,7 +64,22 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, outside).setSessionActivity(open).setCallback(callback)
             .setBitmapLoader(CacheBitmapLoader(covers)).build()
-        setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply { setSmallIcon(R.drawable.ic_playing) })
+        // Android files the player's own channel under the quiet ones, which some phones hide. This one makes no sound either.
+        getSystemService(NotificationManager::class.java).run {
+            createNotificationChannel(
+                NotificationChannel(CHANNEL, getString(R.string.playing), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            deleteNotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID)
+        }
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).setChannelId(CHANNEL).setChannelName(R.string.playing).build()
+                .apply { setSmallIcon(R.drawable.ic_playing) },
+        )
         scope.launch { Sound.params.map { it.speed }.distinctUntilChanged().drop(1).collect { outside.speedChanged() } }
         scope.launch { Sound.params.drop(1).debounce(600).collect { Sound.save(this@PlaybackService) } }
         scope.launch { Watching.now.collect { reserve.watched(it) } }
@@ -137,11 +155,9 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** The app was swiped away: music that plays goes on, otherwise there is nothing left to do. */
+    /** The app was swiped away: that closes it, music and all. Going to another app does not. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) {
-            pauseAllPlayersAndStopSelf()
-        }
+        pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
@@ -153,5 +169,9 @@ class PlaybackService : MediaSessionService() {
         covers.release()
         session = null
         super.onDestroy()
+    }
+
+    private companion object {
+        const val CHANNEL = "playing"
     }
 }
