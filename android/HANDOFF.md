@@ -27,24 +27,23 @@ Updated 26 December 2026. Branch `android`, nothing pushed yet.
 
 Test sound on an emulator, not on a phone someone is listening to: the load alone breaks up Bluetooth sound.
 
-## Faster without losing any quality (researched, nothing tried yet)
-On the A26, slowing a song in its own key takes 7.9 % of one core with Rubber Band's short window, which the app uses,
-and 21.8 % with the full one, which the computer uses and which sounds better. Everything else is below 1 %.
-So the aim is a full window that is cheap enough to be the only one. Gains are estimates until measured.
+## Full quality at the price of the light mode
+Rubber Band runs with its full window in double precision, exactly as on the computer; the light mode is gone.
+Its slowest parts are replaced by `app/src/main/cpp/fast.h`, put in place by `tools/rubberband.patch` when
+`tools/fetch_rubberband.py` fetches the source (run it again after changing the patch; the build checks).
 
-| Order | Idea | Gain on the full window | Sound |
-|---|---|---|---|
-| 0 | Profile with simpleperf; keep renders of ten minutes to compare with | - | - |
-| 1 | NEON versions of the double `atan2` and `sincos` (SLEEF, within 1 ULP) | 10-20 % | rounding |
-| 2 | PFFFT instead of KISS FFT (same precision, BSD-like licence) | 10-15 % | rounding |
-| 3 | Profile-guided and link-time optimisation | 10-25 % | the same |
-| 4 | NEON for phase advance, medians and the resampler's filter | 15-30 % | rounding |
-| 5 | Keep finished sound for repeat-one and jumping back | all of it, on replays | identical |
+| Slowed in its own key, on the emulator | One core |
+|---|---|
+| Rubber Band as it comes | 9.7 % |
+| what the app had until now: light mode | 3.6 % |
+| now: full quality | 3.4 % |
 
-Together perhaps 10-13 % of a core. Passes only if ten minutes of music differ from before by at most -96 dB at the
-highest and -120 dB on average, do not drift apart, and are exactly as long.
-- Found on the way: R3 works in double precision, so the "vector sines" in `CMakeLists.txt` are not used by it, and that
-  routine is broken in Rubber Band itself (three of four values). Never build with `PROCESS_SAMPLE_TYPE=float` as it is.
+- Medians, peaks and phases give the same bits as the original (ten minutes of music and four kinds of settings).
+- With the transform, angles and resampler, ten minutes differ by -117 dB at most and -150 dB on average, same length.
+- `python android/tools/stretch_test.py SONG.raw` proves both again. Run it after every change to fast.h or the patch.
+- Not measured on the phone yet. There the original took 21.8 % and the light mode 7.9 %; about 8 % is expected.
+- With KISS FFT (single precision) as it was, the sound drifts away from the computer's within seconds: equally good, but
+  impossible to prove. Double precision is what makes the comparison above possible.
+- Left to try: profile-guided optimisation (same bits), keeping finished sound for repeat-one (replays for nothing).
 - Turned down, because they change the sound: fast-math, approximate `atan2`, longer steps, fewer FFT sizes,
-  `OptionPitchHighSpeed`, skipping silence inside Rubber Band. Playing through the phone's own decoder chip saves power
-  when no effect is on, but nobody could show that it is bit for bit the same.
+  `OptionPitchHighSpeed`, skipping silence inside Rubber Band.

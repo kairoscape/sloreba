@@ -3,7 +3,7 @@
     python android/tools/engine_test.py SONG.raw            raw 16-bit stereo, 44100 Hz
 
 Needs a phone with USB or wireless debugging, the engine_test program on it in /data/local/tmp/sloreba, and
-the packages of requirements.txt. Speed with the same key is left out: the phone uses Rubber Band's light mode.
+the packages of requirements.txt. Speed with the same key has its own test, stretch_test.py.
 """
 
 import os

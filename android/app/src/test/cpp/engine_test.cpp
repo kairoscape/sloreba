@@ -67,19 +67,16 @@ static Params params(float speed, float pitch, bool keep, float reverb, float ba
 
 static int cost(const char *path, int rate) {
     const Sound in = load(path);
-    struct Case { const char *name; Params p; bool shortWindow; };
+    struct Case { const char *name; Params p; };
     const Case cases[] = {
-        {"no effects", params(1, 0, true, 0, 0), true},
-        {"reverb and bass only", params(1, 0, true, 0.4f, 0.27f), true},
-        {"vinyl slowed + reverb", params(0.85f, 0, false, 0.4f, 0.27f), true},
-        {"slowed + reverb, light mode", params(0.85f, 0, true, 0.4f, 0.27f), true},
-        {"slowed + reverb, full mode", params(0.85f, 0, true, 0.4f, 0.27f), false},
-        {"nightcore, light mode", params(1.3f, 5, true, 0, 0), true},
-        {"nightcore, full mode", params(1.3f, 5, true, 0, 0), false},
-        {"everything on, light mode", params(0.75f, 2, true, 1, 1, true, true, true), true},
+        {"no effects", params(1, 0, true, 0, 0)},
+        {"reverb and bass only", params(1, 0, true, 0.4f, 0.27f)},
+        {"vinyl slowed + reverb", params(0.85f, 0, false, 0.4f, 0.27f)},
+        {"slowed + reverb", params(0.85f, 0, true, 0.4f, 0.27f)},
+        {"nightcore", params(1.3f, 5, true, 0, 0)},
+        {"everything on", params(0.75f, 2, true, 1, 1, true, true, true)},
     };
     for (const Case &c : cases) {
-        gShortWindow = c.shortWindow;
         Engine e(rate);
         e.set(c.p);
         Sound out;

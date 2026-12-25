@@ -7,8 +7,6 @@
 
 namespace sloreba {
 
-bool gShortWindow = true;
-
 namespace {
 
 using RubberBand::RubberBandStretcher;
@@ -122,8 +120,7 @@ public:
         : tape_(tape ? std::make_unique<Tape>() : nullptr),
           band_(sampleRate, 2,
                 RubberBandStretcher::OptionProcessRealTime | RubberBandStretcher::OptionEngineFiner |
-                    RubberBandStretcher::OptionChannelsTogether | RubberBandStretcher::OptionPitchHighConsistency |
-                    (gShortWindow ? RubberBandStretcher::OptionWindowShort : RubberBandStretcher::OptionWindowStandard)) {
+                    RubberBandStretcher::OptionChannelsTogether | RubberBandStretcher::OptionPitchHighConsistency) {
         band_.setMaxProcessSize(kBlock);
     }
 

@@ -1,0 +1,548 @@
+diff --git a/src/common/BQResampler.cpp b/src/common/BQResampler.cpp
+index 153f9cc..a3e091b 100644
+--- a/src/common/BQResampler.cpp
++++ b/src/common/BQResampler.cpp
+@@ -22,6 +22,7 @@
+ */
+ 
+ #include "BQResampler.h"
++#include "fast.h"
+ 
+ #include <cmath>
+ 
+@@ -481,6 +482,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+ {
+     params parameters = pick_params(ratio);
+     target_state.parameters = parameters;
++    target_state.coefs_phase = -1;
+     
+     target_state.filter_length =
+         int(parameters.peak_to_zero * m_qparams.p_multiple + 1);
+@@ -579,6 +581,49 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+     }
+ }
+ 
++// What reconstruct_one does for two channels when the ratio changes often. They share one filter.
++double
++BQResampler::reconstruct_pair(state *s) const
++{
++    using namespace Fast;
++    const phase_rec &pr = s->phase_info[s->current_phase];
++    if (s->coefs_phase != s->current_phase) {
++        s->coefs_phase = s->current_phase;
++        if (int(s->coefs.size()) < pr.length + 1) s->coefs.resize(pr.length + 1);
++        const double m = double(m_proto_length - 1) / double(s->filter_length - 1);
++        const double *proto = m_prototype.data();
++        for (int i = 0; i < pr.length; i += 2) {
++            const int at = i * s->parameters.numerator + s->current_phase;
++            // the last one of an odd number has no neighbour
++            const int next = i + 1 < pr.length ? at + s->parameters.numerator : at;
++            const V place = V{double(at), double(next)} * m;
++            const V whole = __builtin_elementwise_floor(place), part = place - whole;
++            const V a = load(proto + int(whole[0])), b = load(proto + int(whole[1]));
++            store(&s->coefs[i], __builtin_shufflevector(a, b, 0, 2) * (1.0 - part)
++                  + __builtin_shufflevector(a, b, 1, 3) * part);
++        }
++    }
++    const int n = min(pr.length, (int(s->buffer.size()) - s->left) / 2);
++    const double *c = s->coefs.data();
++    const float *x = s->buffer.data() + s->left;
++    typedef float F __attribute__((vector_size(16)));
++    V one = all(0.0), two = one, three = one, four = one;
++    int i = 0;
++    for (; i + 4 <= n; i += 4) {
++        F f, g;
++        memcpy(&f, x + 2 * i, 16);
++        memcpy(&g, x + 2 * i + 4, 16);
++        one += __builtin_convertvector(__builtin_shufflevector(f, f, 0, 1), V) * all(c[i]);
++        two += __builtin_convertvector(__builtin_shufflevector(f, f, 2, 3), V) * all(c[i + 1]);
++        three += __builtin_convertvector(__builtin_shufflevector(g, g, 0, 1), V) * all(c[i + 2]);
++        four += __builtin_convertvector(__builtin_shufflevector(g, g, 2, 3), V) * all(c[i + 3]);
++    }
++    for (; i < n; ++i) one += V{double(x[2 * i]), double(x[2 * i + 1])} * all(c[i]);
++    const V sum = (one + two) + (three + four);
++    s->other = sum[1];
++    return sum[0];
++}
++
+ double
+ BQResampler::reconstruct_one(state *s) const
+ {
+@@ -590,6 +635,11 @@ BQResampler::reconstruct_one(state *s) const
+         min(phase_length,
+             (int(s->buffer.size()) - s->left) / m_channels);
+ 
++#if FAST & 2
++    if (m_dynamism == RatioOftenChanging && m_channels == 2) {
++        result = s->current_channel == 0 ? reconstruct_pair(s) : s->other;
++    } else
++#endif
+     if (m_dynamism == RatioMostlyFixed) {
+         int phase_start = pr.start_index;
+         if (m_channels == 1) {
+diff --git a/src/common/BQResampler.h b/src/common/BQResampler.h
+index 21a6c18..f4d2864 100644
+--- a/src/common/BQResampler.h
++++ b/src/common/BQResampler.h
+@@ -115,6 +115,9 @@ private:
+         int left;
+         int centre;
+         int fill;
++        std::vector<double> coefs;  // the filter at coefs_phase
++        int coefs_phase = -1;
++        double other = 0.0;         // the second channel, worked out with the first
+         state() : initial_phase(0), current_phase(0), current_channel(0),
+                   filter_length(0), left(0), centre(0), fill(0) { }
+     };
+@@ -159,6 +162,7 @@ private:
+                          const state &R__ prev_state) const;
+     
+     double reconstruct_one(state *s) const;
++    double reconstruct_pair(state *s) const;
+ 
+     BQResampler &operator=(const BQResampler &); // not provided
+ };
+diff --git a/src/common/FFT.cpp b/src/common/FFT.cpp
+index c1fd65f..8cb7e59 100644
+--- a/src/common/FFT.cpp
++++ b/src/common/FFT.cpp
+@@ -22,6 +22,8 @@
+ */
+ 
+ #include "FFT.h"
++#include "fast.h"
++#include <memory>
+ #include "Thread.h"
+ #include "Profiler.h"
+ #include "Allocators.h"
+@@ -1995,6 +1997,9 @@ public:
+ 
+     void forward(const double *BQ_R__ realIn,
+                  double *BQ_R__ realOut, double *BQ_R__ imagOut) {
++#if FAST & 4
++        if (m_fast) return m_fast->forward(realIn, realOut, imagOut);
++#endif
+         transformF(realIn, realOut, imagOut);
+     }
+ 
+@@ -2044,6 +2049,9 @@ public:
+ 
+     void inverse(const double *BQ_R__ realIn, const double *BQ_R__ imagIn,
+                  double *BQ_R__ realOut) {
++#if FAST & 2
++        if (m_fast) return m_fast->inverse(realIn, imagIn, realOut);
++#endif
+         transformI(realIn, imagIn, realOut);
+     }
+ 
+@@ -2101,6 +2109,7 @@ public:
+ 
+ private:
+     const int m_size;
++    const std::unique_ptr<Fast::Transform> m_fast{Fast::Transform::fits(m_size) ? new Fast::Transform(m_size) : nullptr};
+     const int m_half;
+     const int m_blockTableSize;
+     const int m_maxTabledBlock;
+diff --git a/src/common/VectorOpsComplex.h b/src/common/VectorOpsComplex.h
+index 3be1baa..dbe06cc 100644
+--- a/src/common/VectorOpsComplex.h
++++ b/src/common/VectorOpsComplex.h
+@@ -25,6 +25,7 @@
+ #define RUBBERBAND_VECTOR_OPS_COMPLEX_H
+ 
+ #include "VectorOps.h"
++#include "fast.h"
+ 
+ 
+ namespace RubberBand {
+@@ -106,6 +107,18 @@ void v_polar_to_cartesian(T *const R__ real,
+     v_multiply(imag, mag, count);
+ }
+ 
++#if FAST & 2
++template<>
++inline void v_polar_to_cartesian(double *const R__ real,
++                                 double *const R__ imag,
++                                 const double *const R__ mag,
++                                 const double *const R__ phase,
++                                 const int count)
++{
++    Fast::cartesian(real, imag, mag, phase, count);
++}
++#endif
++
+ template<typename T>
+ void v_polar_interleaved_to_cartesian_inplace(T *const R__ srcdst,
+                                               const int count)
+@@ -189,6 +202,18 @@ void v_cartesian_to_polar(T *const R__ mag,
+     }
+ }
+ 
++#if FAST & 4
++template<>
++inline void v_cartesian_to_polar(double *const R__ mag,
++                                 double *const R__ phase,
++                                 const double *const R__ real,
++                                 const double *const R__ imag,
++                                 const int count)
++{
++    Fast::polar(mag, phase, real, imag, count);
++}
++#endif
++
+ template<typename S, typename T> // S source, T target
+ void v_cartesian_interleaved_to_polar(T *const R__ mag,
+                                       T *const R__ phase,
+diff --git a/src/finer/BinClassifier.h b/src/finer/BinClassifier.h
+index 64fd65c..ba5d35c 100644
+--- a/src/finer/BinClassifier.h
++++ b/src/finer/BinClassifier.h
+@@ -26,9 +26,11 @@
+ 
+ #include "../common/Allocators.h"
+ #include "../common/MovingMedian.h"
++#include "fast.h"
+ #include "../common/RingBuffer.h"
+ #include "../common/Profiler.h"
+ 
++#include <algorithm>
+ #include <vector>
+ #include <memory>
+ 
+@@ -104,6 +106,7 @@ public:
+         }
+ 
+         m_hFilters->reset();
++        m_seen = 0;
+     }
+     
+     void classify(const process_t *const mag, // input, of at least binCount bins
+@@ -113,6 +116,12 @@ public:
+         
+         const int n = m_parameters.binCount;
+ 
++#if FAST & 1
++        if (m_parameters.horizontalFilterLength == 9 && m_parameters.verticalFilterLength == 10 && n >= 16) {
++            fastMedians(mag, n);
++        } else
++#endif
++        {
+         for (int i = 0; i < n; ++i) {
+             m_hFilters->push(i, mag[i]);
+             m_hf[i] = m_hFilters->get(i);
+@@ -120,6 +129,7 @@ public:
+ 
+         v_copy(m_vf, mag, n);
+         MovingMedian<process_t>::filter(*m_vFilter, m_vf, n);
++        }
+ 
+         if (m_parameters.horizontalFilterLag > 0) {
+             process_t *lagged = m_vfQueue.readOne();
+@@ -128,8 +138,20 @@ public:
+         }
+ 
+         process_t eps = 1.0e-7;
+-            
+-        for (int i = 0; i < n; ++i) {
++        int i = 0;
++#if FAST & 1
++        for (; i + 2 <= n; i += 2) {
++            using namespace Fast;
++            const V h = load(m_hf + i), v = load(m_vf + i);
++            const I harmonic = h / (v + eps) > m_parameters.harmonicThreshold;
++            const I percussive = v / (h + eps) > m_parameters.percussiveThreshold;
++            for (int k = 0; k < 2; ++k) {
++                classification[i + k] = harmonic[k] ? Classification::Harmonic :
++                    percussive[k] ? Classification::Percussive : Classification::Residual;
++            }
++        }
++#endif
++        for (; i < n; ++i) {
+             Classification c;
+             if (process_t(m_hf[i]) / (process_t(m_vf[i]) + eps) >
+                 m_parameters.harmonicThreshold) {
+@@ -154,6 +176,71 @@ protected:
+     process_t *m_vf;
+     RingBuffer<process_t *> m_vfQueue;
+ 
++    std::vector<double> m_past;     // the last nine frames, for fastMedians
++    int m_seen = 0;                 // how many there were since the start; from 18 on, 9 to 17 again and again
++
++    // the middle one of fewer than usual, as MovingMedian picks it
++    static double middleOf(double *v, int count) {
++        std::sort(v, v + count);
++        return v[(count - 1) / 2];
++    }
++
++    // The medians of each bin's last nine frames, and of each bin and its neighbours, 4 below to 5 above.
++    void fastMedians(const double *mag, int n) {
++        using namespace Fast;
++        const size_t row = n + 1;
++        if (m_past.empty()) m_past.resize(9 * row);
++        double *now = &m_past[(m_seen % 9) * row];
++        for (int i = 0; i < n; ++i) now[i] = mag[i] == mag[i] ? mag[i] : 0.0;
++        if (++m_seen == 18) m_seen = 9;
++
++        double few[10];
++        if (m_seen < 9) {
++            for (int i = 0; i < n; ++i) {
++                for (int k = 0; k < m_seen; ++k) few[k] = m_past[k * row + i];
++                m_hf[i] = middleOf(few, m_seen);
++            }
++        } else {
++            const double *p = m_past.data();
++            int i = 0;
++            for (; i + 2 <= n; i += 2) {
++                store(m_hf + i, middle(load(p + i), load(p + row + i), load(p + 2 * row + i), load(p + 3 * row + i),
++                                       load(p + 4 * row + i), load(p + 5 * row + i), load(p + 6 * row + i),
++                                       load(p + 7 * row + i), load(p + 8 * row + i)));
++            }
++            for (; i < n; ++i) {
++                m_hf[i] = middle(p[i], p[row + i], p[2 * row + i], p[3 * row + i], p[4 * row + i], p[5 * row + i],
++                                 p[6 * row + i], p[7 * row + i], p[8 * row + i]);
++            }
++        }
++
++        const auto edge = [&](int i) {
++            const int from = std::max(0, i - 4), to = std::min(n, i + 6);
++            std::copy(now + from, now + to, few);
++            m_vf[i] = middleOf(few, to - from);
++        };
++        // Ten in a row are two fives, and each five is part of two tens: it is put in order once.
++        V fives[4][5];
++        const auto five = [&](int from, V *s) {
++            for (int k = 0; k < 5; ++k) s[k] = load(now + from + k);
++            order(s[0], s[3]); order(s[1], s[4]); order(s[0], s[2]); order(s[1], s[3]); order(s[0], s[1]);
++            order(s[2], s[4]); order(s[1], s[2]); order(s[3], s[4]); order(s[2], s[3]);
++        };
++        for (int i = 0; i < 6; ++i) edge(i);
++        five(1, fives[0]); five(3, fives[1]); five(5, fives[2]);
++        int i = 6, turn = 3;
++        for (; i + 7 <= n; i += 2, ++turn) {        // bins i and i + 1, up to i + 6
++            V *b = fives[turn & 3];
++            five(i + 1, b);
++            const V *before = fives[(turn - 3) & 3], *after = fives[(turn - 2) & 3];
++            V a[5];
++            for (int k = 0; k < 5; ++k) a[k] = __builtin_shufflevector(before[k], after[k], 1, 2);
++            store(m_vf + i, lower(lower(lower(b[4], a[4]), lower(higher(a[0], b[3]), higher(a[1], b[2]))),
++                                  lower(higher(a[2], b[1]), higher(a[3], b[0]))));
++        }
++        for (; i < n; ++i) edge(i);
++    }
++
+     BinClassifier(const BinClassifier &) =delete;
+     BinClassifier &operator=(const BinClassifier &) =delete;
+ };
+diff --git a/src/finer/Peak.h b/src/finer/Peak.h
+index ae7038f..da0023e 100644
+--- a/src/finer/Peak.h
++++ b/src/finer/Peak.h
+@@ -25,6 +25,8 @@
+ #define RUBBERBAND_PEAK_H
+ 
+ #include <vector>
++#include <type_traits>
++#include "fast.h"
+ 
+ namespace RubberBand
+ {
+@@ -73,7 +75,7 @@ public:
+         int n = rangeStart + rangeCount;
+         GreaterThan greater;
+ 
+-        for (int i = rangeStart; i < n; ++i) {
++        const auto isPeak = [&](int i) {
+             T x = v[i];
+             bool good = true;
+             for (int k = i - p; k <= i + p; ++k) {
+@@ -88,10 +90,46 @@ public:
+                     break;
+                 }
+             }
+-            if (good) {
+-                m_locations[nPeaks++] = i;
++            return good;
++        };
++
++        int at = rangeStart;
++#if FAST & 1
++        if constexpr (std::is_same<T, double>::value && std::is_same<GreaterThan, std::greater<T>>::value) {
++            // Two at a time: only what is above the bin before it and not below the next one can be a peak.
++            if (at < n && isPeak(at)) m_locations[nPeaks++] = at;
++            for (++at; at + 2 < n; at += 2) {
++                using namespace Fast;
++                const V x = load(v + at);
++                I may = (x > load(v + at - 1)) & ~(load(v + at + 1) > x);
++                if (p > 1 && (may[0] | may[1])) {
++                    if (at - p >= rangeStart && at + 1 + p < n) {
++                        for (int k = 2; k <= p; ++k) may &= (x > load(v + at - k)) & ~(load(v + at + k) > x);
++                    } else {
++                        may = I{may[0] && isPeak(at), may[1] && isPeak(at + 1)};
++                    }
++                }
++                if (may[0]) m_locations[nPeaks++] = at;
++                if (may[1]) m_locations[nPeaks++] = at + 1;
+             }
+         }
++#endif
++        for (; at < n; ++at) {
++            if (isPeak(at)) m_locations[nPeaks++] = at;
++        }
++
++#if FAST & 1
++        if (nearest && !next && nPeaks > 0) {
++            int i = rangeStart;
++            for (int j = 0; j < nPeaks; ++j) {
++                // up to halfway to the next peak, which gets the bin right in the middle
++                const int here = m_locations[j];
++                const int end = j + 1 < nPeaks ? (here + m_locations[j + 1] + 1) / 2 : n;
++                for (; i < end; ++i) nearest[i] = here;
++            }
++            return;
++        }
++#endif
+ 
+         int pp = rangeStart - 1;
+         for (int i = rangeStart, j = 0; i < n; ++i) {
+diff --git a/src/finer/PhaseAdvance.h b/src/finer/PhaseAdvance.h
+index f0958d1..31214bf 100644
+--- a/src/finer/PhaseAdvance.h
++++ b/src/finer/PhaseAdvance.h
+@@ -28,6 +28,7 @@
+ 
+ #include "../common/Log.h"
+ #include "../common/mathmisc.h"
++#include "fast.h"
+ #include "../common/Profiler.h"
+ 
+ #include <sstream>
+@@ -133,8 +134,9 @@ public:
+         }
+         
+         for (int c = 0; c < channels; ++c) {
++            int *const peaks = m_currentPeaks[c];
+             for (int i = lowest; i <= highest; ++i) {
+-                m_currentPeaks[c][i] = i;
++                peaks[i] = i;
+             }
+             for (int i = 0; i < guidance[c]->phaseLockBandCount; ++i) {
+                 const auto &band = guidance[c]->phaseLockBands[i];
+@@ -157,6 +159,15 @@ public:
+                                                  nullptr);
+         }
+ 
++#if FAST & 1
++        if (channels == 2) {
++            const process_t *const R__ one = mag[0], *const R__ two = mag[1];
++            int *const R__ greatest = m_greatestChannel;
++            for (int i = lowest; i <= highest; ++i) {
++                greatest[i] = two[i] > process_t(float(one[i]));
++            }
++        } else
++#endif
+         if (channels > 1) {
+             for (int i = lowest; i <= highest; ++i) {
+                 int gc = 0;
+@@ -175,6 +186,11 @@ public:
+ 
+         process_t omegaFactor = 2.0 * M_PI * process_t(inhop) /
+             process_t(m_parameters.fftSize);
++#if FAST & 1
++        advanceFast(outPhase, phase, guidance, usingMidSide, inhop, outhop,
++                    channels, lowest, highest, ratio, omegaFactor);
++        return;
++#endif
+         for (int c = 0; c < channels; ++c) {
+             for (int i = lowest; i <= highest; ++i) {
+                 process_t omega = omegaFactor * process_t(i);
+@@ -261,6 +277,90 @@ protected:
+     process_t **m_unlocked;
+     bool m_reported;
+ 
++    // The first bin whose frequency is at least f, or above it.
++    int firstBin(process_t f, bool above) const {
++        const auto before = [&](int i) {
++            const process_t g = frequencyForBin(i, m_parameters.fftSize, m_parameters.sampleRate);
++            return above ? g <= f : g < f;
++        };
++        int i = std::max(0, std::min(m_binCount, binForFrequency(f, m_parameters.fftSize, m_parameters.sampleRate)));
++        while (i > 0 && !before(i - 1)) --i;
++        while (i < m_binCount && before(i)) ++i;
++        return i;
++    }
++
++    struct Bins {
++        int from, to;
++        bool has(int i) const { return i >= from && i < to; }
++    };
++
++    Bins binsOf(const Guide::Range &r) const {
++        return r.present ? Bins{firstBin(r.f0, false), firstBin(r.f1, false)} : Bins{0, 0};
++    }
++
++    // The rest of advance: the same steps in the same order, with every frequency range turned into bins first.
++    void advanceFast(process_t *const *outPhase, const process_t *const *phase,
++                     const Guide::Guidance *const *guidance, bool usingMidSide, int inhop, int outhop,
++                     int channels, int lowest, int highest, double ratio, process_t omegaFactor) {
++        using namespace Fast;
++        for (int c = 0; c < channels; ++c) {
++            const process_t *const in = phase[c], *const prevIn = m_prevInPhase[c], *const prevOut = m_prevOutPhase[c];
++            process_t *const to = m_unlocked[c];
++            for (int i = lowest; i <= highest; i += 2) {
++                const int k = std::min(i, highest - 1);         // the last two may be done twice
++                const V omega = omegaFactor * V{double(k), double(k + 1)};
++                const V expected = load(prevIn + k) + omega;
++                const V error = within(load(in + k) - expected);
++                const V advance = ratio * (omega + error);
++                store(to + k, load(prevOut + k) + advance);
++            }
++        }
++        for (int c = 0; c < channels; ++c) {
++            const Guide::Guidance *const g = guidance[c];
++            const process_t *const in = phase[c], *const unlocked = m_unlocked[c];
++            process_t *const out = outPhase[c];
++            const Bins reset = binsOf(g->phaseReset), kick = binsOf(g->kick), high = binsOf(g->highUnlocked);
++            const Bins lock = binsOf(g->channelLock);
++            const Bins sideReset = usingMidSide && channels == 2 && c == 0 ? binsOf(guidance[1]->phaseReset) : Bins{0, 0};
++            Bins otherLock[2] = {{0, 0}, {0, 0}};
++            for (int o = 0; o < channels && o < 2; ++o) otherLock[o] = binsOf(guidance[o]->channelLock);
++            int band = 0, bandEnd = firstBin(g->phaseLockBands[0].f1, true);
++            for (int i = lowest; i <= highest; ++i) {
++                while (i >= bandEnd && band + 1 < g->phaseLockBandCount) {
++                    bandEnd = firstBin(g->phaseLockBands[++band].f1, true);
++                }
++                if (reset.has(i) || kick.has(i) || sideReset.has(i)) {
++                    out[i] = in[i];
++                } else if (inhop == outhop || high.has(i)) {
++                    out[i] = unlocked[i];
++                } else {
++                    const int peak = m_currentPeaks[c][i];
++                    const int prevPeak = m_prevPeaks[c][peak];
++                    int from = c;
++                    if (lock.has(i)) {
++                        const int other = m_greatestChannel[i];
++                        if (other != c && otherLock[other].has(i) &&
++                            m_prevPeaks[other][m_currentPeaks[other][i]] == prevPeak) {
++                            from = other;
++                        }
++                    }
++                    const process_t peakAdvance = m_unlocked[from][peak] - m_prevOutPhase[from][peak];
++                    const process_t peakNew = m_prevOutPhase[from][prevPeak] + peakAdvance;
++                    const process_t diff = in[i] - phase[from][peak];
++                    out[i] = peakNew + g->phaseLockBands[band].beta * diff;
++                }
++            }
++            int i = lowest;
++            for (; i + 1 <= highest; i += 2) store(out + i, within(load(out + i)));
++            if (i <= highest) out[i] = within(all(out[i]))[0];
++        }
++        const int count = highest - lowest + 1;
++        for (int c = 0; c < channels; ++c) {
++            v_copy(m_prevInPhase[c] + lowest, phase[c] + lowest, count);
++            v_copy(m_prevOutPhase[c] + lowest, outPhase[c] + lowest, count);
++        }
++    }
++
+     bool inRange(process_t f, const Guide::Range &r) {
+         return r.present && f >= r.f0 && f < r.f1;
+     }
