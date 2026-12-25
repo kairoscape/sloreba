@@ -1,0 +1,88 @@
+package com.kairoscape.sloreba.ui
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+
+/** A theme file from assets/themes: the same ones as on the computer. */
+class Theme(val id: String, val name: String, val scene: String?, private val all: Map<String, String>,
+            private val dark: Map<String, String>, private val light: Map<String, String>) {
+    private val made = arrayOfNulls<Look>(2)
+
+    fun look(isLight: Boolean): Look = made[if (isLight) 1 else 0] ?: Look(
+        "$id/$isLight", isLight, scene, Colors.palette(all, if (isLight) light else dark, isLight, "background" in light),
+    ).also { made[if (isLight) 1 else 0] = it }
+
+    companion object {
+        const val DEFAULT = "ice"
+
+        fun parse(id: String, text: String): Theme {
+            val data = JSONObject(text)
+            fun colors(o: JSONObject?) = Colors.KEYS.mapNotNull { k -> o?.optString(k)?.ifEmpty { null }?.let { k to it.uppercase() } }.toMap()
+            return Theme(id, data.optString("name", id), data.optString("scene").ifEmpty { null }, colors(data),
+                colors(data.optJSONObject("dark")), colors(data.optJSONObject("light")))
+        }
+
+        /** The default one first, those that move last. */
+        fun all(context: Context): List<Theme> = context.assets.list("themes").orEmpty().filter { it.endsWith(".json") }
+            .map { f -> parse(f.removeSuffix(".json"), context.assets.open("themes/$f").bufferedReader().use { it.readText() }) }
+            .sortedWith(compareBy({ it.id != DEFAULT }, { it.scene != null }, { it.name }))
+    }
+}
+
+/** Every colour the app draws with. */
+@Immutable
+class Look(val key: String, val isLight: Boolean, val scene: String?, c: Map<String, String>) {
+    private val of = c.filterKeys { it != "most" }.mapValues { Color(Colors.argb(it.value)) }
+    val most = c.getValue("most").toFloat()      // the brightest the background may get behind text (light: darkest)
+    val canvasTop = of.getValue("canvas_top")
+    val canvasLow = of.getValue("canvas_low")
+    val glow = of.getValue("glow")
+    val glowLow = of.getValue("glow_low")
+    val menu = of.getValue("menu")
+    val side = of.getValue("side")
+    val heroTop = of.getValue("hero_top")
+    val heroLow = of.getValue("hero_low")
+    val panel = of.getValue("panel")
+    val edge = of.getValue("edge")
+    val line = of.getValue("line")
+    val surface = of.getValue("surface_hi")
+    val hover = of.getValue("hover")
+    val waveRest = of.getValue("wave_rest")
+    val groove = of.getValue("groove")
+    val off = of.getValue("off")
+    val text = of.getValue("text")
+    val muted = of.getValue("muted")
+    val accent = of.getValue("accent")
+    val accentFar = of.getValue("accent_far")
+    val accentText = of.getValue("accent_text")
+    val chipOn = of.getValue("chip_on_bg")
+    val chipOnEdge = of.getValue("chip_on_edge")
+    val playing = of.getValue("playing_bg")
+    val play = of.getValue("play")
+    val playInk = of.getValue("play_ink")
+}
+
+val LocalLook = staticCompositionLocalOf<Look> { error("no theme") }
+
+/** Which theme is on, and dark or light. */
+class Taste(private val context: Context) {
+    private val store = context.getSharedPreferences("look", Context.MODE_PRIVATE)
+    val themes: List<Theme> = Theme.all(context)
+    val theme = MutableStateFlow(themes.firstOrNull { it.id == store.getString("theme", null) } ?: themes.first())
+    val light = MutableStateFlow(store.getBoolean("light", false))
+
+    fun choose(t: Theme) {
+        theme.value = t
+        store.edit { putString("theme", t.id) }
+    }
+
+    fun light(on: Boolean) {
+        light.value = on
+        store.edit { putBoolean("light", on) }
+    }
+}

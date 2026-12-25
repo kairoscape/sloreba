@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+.idea/
+.cxx/
+build/
+local.properties
+/rubberband/
+*.apk
+*.aab
+
+# Signing keys: never here
+keystore.properties
+*.jks
+*.keystore

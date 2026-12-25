@@ -1,0 +1,2 @@
+# The C++ side finds these by name.
+-keepclasseswithmembers,includedescriptorclasses class com.kairoscape.sloreba.sound.Engine { native <methods>; }

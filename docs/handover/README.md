@@ -6,3 +6,5 @@
 - The Windows downloads are not code-signed yet. SignPath Foundation signs open source projects for
   free, but wants proof that a program is used and trusted (https://signpath.org/apply). See docs/code-signing.md.
 - The name was checked on GitHub, PyPI and the web (December 2026), not in trademark registers.
+- Android (`android/`): no signing key exists yet, test builds use Android Studio's debug key. The release key must be
+  kept outside this repository; whoever takes over needs it, and its passwords, to update the app.

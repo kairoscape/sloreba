@@ -1,0 +1,49 @@
+package com.kairoscape.sloreba.play
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.core.content.edit
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
+import com.kairoscape.sloreba.library.readSongs
+
+/** Which songs were on, and where: the next start goes on there. */
+@OptIn(UnstableApi::class)
+class Memory(private val context: Context) {
+    private val store = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
+
+    fun saveSongs(player: Player) {
+        val ids = (0 until player.mediaItemCount).joinToString(",") { player.getMediaItemAt(it).mediaId }
+        store.edit { putString("ids", ids) }
+        savePlace(player)
+    }
+
+    fun savePlace(player: Player) = store.edit {
+        putInt("index", player.currentMediaItemIndex).putLong("position", player.currentPosition)
+        putBoolean("shuffle", player.shuffleModeEnabled).putInt("repeat", player.repeatMode)
+    }
+
+    val shuffle get() = store.getBoolean("shuffle", false)
+    val repeat get() = store.getInt("repeat", Player.REPEAT_MODE_ALL)
+
+    /** Reads Android's list of songs, so not for the main thread. Null if there is nothing to go on with. */
+    fun load(): MediaItemsWithStartPosition? {
+        val ids = store.getString("ids", null)?.split(',')?.mapNotNull(String::toLongOrNull).orEmpty()
+        if (ids.isEmpty()) return null
+        val songs = try {
+            readSongs(context).associateBy { it.id }
+        } catch (_: SecurityException) {                     // not allowed to see the songs any more
+            return null
+        }
+        val index = store.getInt("index", 0)
+        val there = ids.withIndex().filter { it.value in songs }
+        if (there.isEmpty()) return null
+        val same = there.indexOfFirst { it.index == index }  // the song may be gone, or others before it
+        return MediaItemsWithStartPosition(
+            there.map { songs.getValue(it.value).item() }, maxOf(same, 0),
+            if (same >= 0) store.getLong("position", 0) else C.TIME_UNSET,
+        )
+    }
+}
