@@ -28,6 +28,7 @@
 - **Windows 10 or 11:** run `Sloreba-Setup`. If Windows warns you, choose *More info*, then *Run anyway*; the app
   isn't signed yet.
 - **Linux:** make the `AppImage` executable and open it.
+- **Android:** no download yet, but you can [build it yourself](android/README.md).
 
 ## More
 

@@ -248,9 +248,9 @@ fun SwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** The song's shape with a playhead. Tap or drag to jump. */
+/** The song's shape with a needle where it is now. Tap or drag to jump. */
 @Composable
-fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier, needle: Boolean = true) {
     val look = LocalLook.current
     val move by rememberUpdatedState(onMove)
     val done by rememberUpdatedState(onDone)
@@ -279,7 +279,7 @@ fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, 
                     clipRect(left = head) { drawPath(bars, look.waveRest) }
                     clipRect(right = head) { drawPath(bars, played) }
                 }
-                if (head > 0) drawRect(look.text, Offset((head - thin / 2).coerceIn(0f, w - thin), 0f), Size(thin, h))
+                if (needle && head > 0) drawRect(look.text, Offset((head - thin / 2).coerceIn(0f, w - thin), 0f), Size(thin, h))
             }
         },
     )

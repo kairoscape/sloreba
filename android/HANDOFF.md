@@ -1,24 +1,25 @@
 # Sloreba for Android: where it stands
 
-Updated 26 December 2026. Branch `android`, nothing pushed yet.
+Updated 26 December 2026. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
 - Song list, search, favourites, folders, queue, sleep timer, lock screen, headphone buttons, all ten themes.
-- Flat player: the cover first; without one, the song's own shape.
-- First evening on a Galaxy A26: the music was distorted in every mode. `SoundProcessor` handed the player its whole
-  buffer instead of only the new sound, so half of what was heard was left over from before. Fixed;
+- The player rests: six seconds after the last touch only the song is there, its cover or without one its shape, in
+  front of the moving theme. A tap brings the controls back; the sliders are behind one button that names the sound.
+  It stays awake while paused, under an open sheet and for screen readers.
+- Once all music was distorted: `SoundProcessor` handed the player its whole buffer instead of only the new sound, so
+  half of what was heard was left over from before. Fixed;
   `SoundProcessorTest` fails without the fix (3 s of song became 6 s of sound).
 
 ## Not done
-- An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`, the phone unplugged
-  from everything else. Start sessions of it only while nobody needs the phone.
+- An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
 - Saving songs, own themes, fast scrolling, seamless change between songs of different sample rates.
 - A signing key of its own (kept outside the repository) before any release: test builds use the debug key.
   The name `com.kairoscape.sloreba` is final once it is in the Play Store.
 - A release here must **not** be marked "latest": the computer version looks there for its own updates.
 
-## Commands
+## Tests
 `JAVA_HOME` is the `jbr` folder of Android Studio. From `android/`:
 
     ./gradlew assembleRelease testDebugUnitTest

@@ -20,9 +20,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +49,7 @@ import com.kairoscape.sloreba.ui.PlayerScreen
 import com.kairoscape.sloreba.ui.SettingsSheet
 import com.kairoscape.sloreba.ui.Sheet
 import com.kairoscape.sloreba.ui.SongSheet
+import com.kairoscape.sloreba.ui.SoundSheet
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
@@ -95,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @androidx.compose.runtime.Composable
     private fun Screen() {
         val open by model.open.collectAsStateWithLifecycle()
@@ -104,6 +109,7 @@ class MainActivity : ComponentActivity() {
         val hearts by Favourites.ids.collectAsStateWithLifecycle()
         val list = rememberLazyListState()
         var settings by remember { mutableStateOf(false) }
+        var sound by remember { mutableStateOf(false) }
         var places by remember { mutableStateOf(false) }
         var song by remember { mutableStateOf<Song?>(null) }
         var lastSong by remember { mutableStateOf<Song?>(null) }         // still shown while its sheet goes down
@@ -113,13 +119,13 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize()) {
             Backdrop(player)
             AnimatedContent(
-                player, Modifier.systemBarsPadding().imePadding(), label = "screen",
+                player, Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).imePadding(), label = "screen",
                 transitionSpec = {
                     if (targetState) (slideInVertically(tween(260)) { it / 6 } + fadeIn(tween(200))) togetherWith fadeOut(tween(120))
                     else fadeIn(tween(200)) togetherWith (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(140)))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model) { settings = true }
+                if (playing) PlayerScreen(model, sound || settings, { sound = true }, { settings = true })
                 else LibraryScreen(model, allowed, list, { ask.launch(permission) }, { places = true }, { settings = true }, { song = it })
             }
             Sheet(places, { places = false }) {
@@ -134,6 +140,7 @@ class MainActivity : ComponentActivity() {
                     SongSheet(s, s.id in hearts, { model.next(s); song = null }, { model.last(s); song = null }, { model.heart(s.id); song = null })
                 }
             }
+            Sheet(sound, { sound = false }) { SoundSheet() }
             Sheet(settings, { settings = false }) { SettingsSheet(model.taste) }
         }
     }

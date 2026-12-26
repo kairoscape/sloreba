@@ -70,7 +70,8 @@ androidComponents {
 // Rubber Band's source is not in this repository: it is downloaded once, and checked.
 val rubberBand = rootProject.layout.projectDirectory.dir("rubberband")
 val fetchRubberBand = tasks.register<Exec>("fetchRubberBand") {
-    commandLine("python", rootProject.file("tools/fetch_rubberband.py").path)
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    commandLine(python, rootProject.file("tools/fetch_rubberband.py").path)
     outputs.dir(rubberBand)
     val there = rubberBand.file("COPYING").asFile
     onlyIf { !there.exists() }
