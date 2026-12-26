@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/sloreba.svg" width="96" alt=""></p>
 <h1 align="center">Sloreba</h1>
-<p align="center">A music player for Windows and Linux that changes the speed, reverb, bass and pitch of a song as it plays.</p>
-<p align="center"><a href="https://github.com/kairoscape/sloreba/releases/latest"><b>Download</b></a></p>
+<p align="center">A music player for Windows, Linux and Android that changes the speed, reverb, bass and pitch of a song as it plays.</p>
+<p align="center"><a href="https://github.com/kairoscape/sloreba/releases/latest"><b>Download</b></a> · <a href="android/README.md"><b>Android</b></a></p>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/light.png">
@@ -19,16 +19,12 @@
 - Floating player and system tray
 - Works offline: no account, no ads, no tracking
 
-![Four moving themes: Fireflies, Night sky, Rain and Snow](docs/moving.png)
-
-![Six more themes](docs/themes.png)
-
 ## Install
 
 - **Windows 10 or 11:** run `Sloreba-Setup`. If Windows warns you, choose *More info*, then *Run anyway*; the app
   isn't signed yet.
 - **Linux:** make the `AppImage` executable and open it.
-- **Android:** no download yet, but you can [build it yourself](android/README.md).
+- **Android 8 or newer:** no download yet, but you can [build it yourself](android/README.md) with one command.
 
 ## More
 
