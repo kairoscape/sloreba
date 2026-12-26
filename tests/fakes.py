@@ -83,7 +83,7 @@ def song(path: Path, seconds: float = 1.0, sr: int = 22050, hz: float = 220.0, c
 
 
 class Sandbox:
-    """Temporary folder and settings, a fake sound card, and no real tray icon or hotkeys."""
+    """Temporary folder and settings, a fake sound card, and no real tray icon, hotkeys or media controls."""
 
     def __enter__(self) -> "Sandbox":
         app()
@@ -101,6 +101,9 @@ class Sandbox:
             mock.patch("src.default_device.current", lambda: self.card.name),
             mock.patch("src.tray.Tray.available", staticmethod(lambda: False)),
             mock.patch("src.media_keys.MediaKeys.start", lambda self: None),
+            mock.patch("src.mpris.MediaControls.start", lambda self: None),
+            mock.patch("src.linux.go_first", lambda thread: False),
+            mock.patch("src.linux.calm", lambda: False),
         ]
         for p in self._patches:
             p.start()

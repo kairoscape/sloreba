@@ -3,6 +3,9 @@
 Windows has glass of its own, but turns it into a flat colour for windows in the background, to save
 power, and on some computers altogether. This looks the same everywhere, and costs nothing while the
 window stands still. The picture never leaves the computer.
+
+On Linux it works on GNOME, Ubuntu's desktop. Wayland doesn't tell a window where it is, so there it shows what lies
+behind the middle of the screen.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import sys
 import numpy as np
 from PySide6 import QtCore, QtGui
 
+from . import linux
 from .themes import through
 
 WIDTH, HEIGHT = 240, 135                 # plenty: nothing sharp is left
@@ -21,7 +25,9 @@ BLUR = 9
 
 def _wallpaper() -> str:
     """The picture's file, or "" for a plain desktop, or when transparency is off in Windows' settings."""
-    if sys.platform != "win32" or QtGui.QGuiApplication.platformName() != "windows":
+    if sys.platform != "win32":
+        return linux.wallpaper() if QtGui.QGuiApplication.platformName() in ("wayland", "xcb") else ""
+    if QtGui.QGuiApplication.platformName() != "windows":
         return ""
     import ctypes
     import winreg
@@ -82,11 +88,21 @@ class _Read(QtCore.QRunnable):
         self._done.emit(None if image.isNull() else blurred(image))
 
 
+class _Find(QtCore.QRunnable):
+    def __init__(self, done) -> None:
+        super().__init__()
+        self._done = done
+
+    def run(self) -> None:
+        self._done.emit(_wallpaper())
+
+
 class Desktop(QtCore.QObject):
     """Shared by the app's windows. changed: there is a new picture."""
 
     changed = QtCore.Signal()
     _ready = QtCore.Signal(object)
+    _found = QtCore.Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
@@ -94,10 +110,17 @@ class Desktop(QtCore.QObject):
         self._picture: np.ndarray | None = None
         self._made: dict[bool, QtGui.QImage] = {}
         self._ready.connect(self._take)
+        self._found.connect(self._look_at)
 
     def look(self) -> None:
-        """Read the picture if it is another one than last time. Off the main thread: it may be large."""
-        path = _wallpaper()
+        """Read the picture if it is another one than last time. Off the main thread: it may be large, and
+        on Linux already asking which one it is takes a moment."""
+        if linux.LINUX:
+            QtCore.QThreadPool.globalInstance().start(_Find(self._found))
+        else:
+            self._look_at(_wallpaper())
+
+    def _look_at(self, path: str) -> None:
         seen = (path, os.path.getmtime(path) if path else 0)
         if seen == self._seen:
             return

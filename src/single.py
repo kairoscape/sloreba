@@ -14,6 +14,7 @@ from .app import SLUG
 
 
 QUIT = "\0quit"                             # never a file name
+TOKEN = "XDG_ACTIVATION_TOKEN"              # Qt reads it when a window asks to come forward, and removes it
 ODD_FOR = 1.5                               # seconds before a lock without an owner counts as damaged
 
 
@@ -131,7 +132,9 @@ def _alive(pid: int) -> bool:
 
 def hand_over(path: str) -> bool:
     """Send `path` ("" = just show the window) to the running copy. True once it said "ok"."""
-    return _send(path).startswith(b"ok")
+    # On Wayland only the program that was just opened may bring a window forward. It may pass that on.
+    token = os.environ.get(TOKEN, "")
+    return _send(f"{path}\0{token}" if token else path).startswith(b"ok")
 
 
 def _send(message: str) -> bytes:
@@ -183,7 +186,11 @@ class Listener(QtCore.QObject):
             socket.write(b"busy\n" if busy else b"ok\n")
             socket.flush()
             if not leaving:
+                path, _, token = path.partition("\0")
+                if token:
+                    os.environ[TOKEN] = token
                 self.opened.emit(path)
+                os.environ.pop(TOKEN, None)          # not for programs we start
             elif not busy:
                 self.quit_asked.emit()
 
