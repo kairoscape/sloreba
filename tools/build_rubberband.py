@@ -5,7 +5,8 @@
 
 Downloads the pinned release from GitHub (checked against a fixed SHA-256) and compiles its
 single-file build into one shared library. Needs a C++ compiler: Visual Studio Build Tools on
-Windows, g++ or clang++ elsewhere. Rubber Band is GPL-2.0-or-later.
+Windows, g++ or clang++ elsewhere. On Linux it uses FFTW if that is installed (libfftw3-dev), which is much
+faster. Both are GPL-2.0-or-later.
 """
 
 from __future__ import annotations
@@ -26,6 +27,10 @@ COMMIT = "1d95888bec3ae0a17c0c4af791810d5a63f6bc35"
 URL = f"https://github.com/breakfastquay/rubberband/archive/{COMMIT}.tar.gz"
 # Of the unpacked files, not the archive: GitHub may compress the same files differently.
 SHA256 = "b2821c0134daef826090754736e18f793ee254efb8b1e38cc86e16a402dacd0c"
+
+# What the single-file build sets by itself, but with FFTW instead of its own Fourier transform.
+WITH_FFTW = ["-DALREADY_CONFIGURED", "-DUSE_BQRESAMPLER=1", "-DNO_TIMING=1", "-DNO_THREADING=1", "-DNO_THREAD_CHECKS=1",
+             "-DNDEBUG", "-DHAVE_FFTW3=1", "-DFFTW_DOUBLE_ONLY=1"]
 
 ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "lib"
@@ -61,8 +66,25 @@ def compile_unix(code: Path, include: Path, out: Path) -> None:
     cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")
     if not cxx:
         raise SystemExit("A C++ compiler is needed (for example: sudo apt install g++).")
-    extra = ["-framework", "Accelerate"] if sys.platform == "darwin" else ["-static-libstdc++", "-static-libgcc"]
-    subprocess.run([cxx, "-O3", "-std=c++17", "-fPIC", "-shared", f"-I{include}", str(code), "-o", str(out), *extra], check=True)
+    obj = out.with_suffix(".o")
+    mac = sys.platform == "darwin"
+    extra = ["-framework", "Accelerate"] if mac else ["-static-libstdc++", "-static-libgcc"]
+    flags, ways = ["-O3", "-std=c++17", "-fPIC", f"-I{include}"], [([], [])]
+    if code.name == "RubberBandSingle.cpp" and not mac:
+        # The fast way first: with FFTW inside, slowing a song takes a third to half less of the processor.
+        # What comes out is the same to about -150 dB. Fast maths only here, where the code is compiled: given
+        # to the linker, older compilers let it change how the whole app calculates.
+        ways.insert(0, (["-ffast-math", *WITH_FFTW], ["-l:libfftw3.a", "-Wl,--exclude-libs,ALL"]))
+    for last, (compile_with, link_with) in ((w is ways[-1], w) for w in ways):
+        try:
+            for step in ([*flags, *compile_with, "-c", str(code), "-o", str(obj)],
+                         ["-shared", str(obj), "-o", str(out), *link_with, *extra]):
+                subprocess.run([cxx, *step], check=True, stderr=None if last else subprocess.DEVNULL)
+            return
+        except subprocess.CalledProcessError:
+            if last:
+                raise
+            print("Without FFTW: works the same, but takes more of the processor. (sudo apt install libfftw3-dev)")
 
 
 def build(code: Path, include: Path, name: str) -> None:

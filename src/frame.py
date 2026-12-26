@@ -24,6 +24,11 @@ def _native() -> bool:
     return sys.platform == "win32" and QtGui.QGuiApplication.platformName() == "windows"
 
 
+def _unplaced() -> bool:
+    """On Wayland a window never learns where on the screen it is."""
+    return QtGui.QGuiApplication.platformName() == "wayland"
+
+
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
@@ -197,13 +202,13 @@ class GlassWindow:
         if C["scene"]:
             self._paint_scene(event, dpr, screen.size())
             return
-        behind = desktop.image(C["light"]) if _native() else None
-        at = self.mapToGlobal(QtCore.QPoint(0, 0)) if behind is not None else QtCore.QPoint()
+        behind = desktop.image(C["light"])
+        at = self._corner(screen) if behind is not None else QtCore.QPoint()
         look = (self.size(), dpr, behind is not None, C["key"])
         key = (*look, at, screen, behind.cacheKey() if behind is not None else 0)
-        if self._wash is None or self._wash[0] != look:
-            self._wash = (look, wash(self.size(), dpr, behind is not None))
         if self._ground is None or self._ground[0] != key:
+            if self._wash is None or self._wash[0] != look:
+                self._wash = (look, wash(self.size(), dpr, behind is not None))
             ground = self._wash[1]
             if behind is not None:
                 ground = QtGui.QPixmap(self._wash[1].size())
@@ -215,7 +220,15 @@ class GlassWindow:
                 g.drawPixmap(0, 0, self._wash[1])
                 g.end()
             self._ground = (key, ground)
+            if behind is not None and _unplaced():           # it won't be needed for another place
+                self._wash = None
         self._put(event, dpr)
+
+    def _corner(self, screen: QtCore.QRect) -> QtCore.QPoint:
+        """The window's corner on the desktop. Wayland keeps that to itself: then as if it were in the middle."""
+        if _unplaced():
+            return screen.center() - self.rect().center()
+        return self.mapToGlobal(QtCore.QPoint(0, 0))
 
     def _paint_scene(self, event, dpr: float, screen: QtCore.QSize) -> None:
         """A theme's own picture instead of the desktop, made once for the whole screen, and what moves on it."""

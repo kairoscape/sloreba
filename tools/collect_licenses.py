@@ -241,6 +241,10 @@ def main() -> int:
     if sys.platform == "win32":
         (OUT / "AppImage-runtime.txt").unlink()
     else:
+        fftw = re.search(rb"fftw-(\d+\.\d+\.\d+)", (ROOT / "lib" / "librubberband.so").read_bytes())
+        if fftw:                                             # built into it (see build_rubberband.py)
+            rows.append((f"FFTW {fftw[1].decode()} (inside Rubber Band)", "GPL-2.0-or-later",
+                         f"https://www.fftw.org/fftw-{fftw[1].decode()}.tar.gz"))
         rows.append(("AppImage runtime 20251108 (only in the .AppImage)", "MIT (includes libfuse, LGPL-2.1, and others)",
                      "https://github.com/AppImage/type2-runtime/tree/20251108"))
         more = "Libraries taken from the Ubuntu system are listed in the folder \"system\".\n"

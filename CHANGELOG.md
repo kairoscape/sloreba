@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Linux catches up with Windows. Made and measured on Ubuntu 26.04.
+
+- **About a third less work for the processor** while a slowed song plays, with the same sound.
+- **Media controls.** The song, its cover and the buttons are in the notification area and on the lock screen. Media
+  keys and the buttons on headphones work.
+- **Glass on GNOME,** Ubuntu's desktop: the window takes on the colours of your wallpaper, as on Windows.
+- **No gaps when the computer is busy.** The song's work now really goes first; on most Linux computers it didn't.
+- **Moving themes rest** in power saver mode and when animations are turned off.
+- **Opening a song from the file manager** brings Sloreba to the front on Wayland.
+- **The file dialogs are your desktop's own,** and light or dark follows it on every desktop. The download no longer
+  brings a whole GTK along, which didn't get on with newer systems.
+- The volume settings call it Sloreba, not "ALSA plug-in".
+
 ## 0.13.0 (2026-12-23)
 
 - **Moving themes: Rain, Snow, Fireflies and Night sky.** Rain runs down a window at night, snow falls, stars twinkle.
