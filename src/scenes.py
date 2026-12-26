@@ -15,6 +15,8 @@ import sys
 import numpy as np
 from PySide6 import QtCore, QtGui
 
+from . import linux
+
 SCENES = ("rain", "snow", "fireflies", "stars")
 FRAME = {"rain": 42, "snow": 50, "fireflies": 66, "stars": 84}       # milliseconds: what moves slowly needs fewer
 Rect, Point = QtCore.QRectF, QtCore.QPointF
@@ -23,7 +25,7 @@ Rect, Point = QtCore.QRectF, QtCore.QPointF
 def calm() -> bool:
     """Has the computer animations turned off, or is it saving energy?"""
     if sys.platform != "win32":
-        return False
+        return linux.calm()
     import ctypes
 
     moving = ctypes.c_int(1)

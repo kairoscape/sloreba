@@ -43,7 +43,9 @@ from .audio_io import (
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
 from .frame import STRIP, GlassWindow, WindowButtons, title_bar_dark
+from .linux import LINUX, give_back_memory
 from .media_keys import MediaKeys
+from .mpris import LOOPS, MediaControls
 from .mini import MiniPlayer
 from .places import Place
 from .player import Player
@@ -396,6 +398,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._exporter: Worker | None = None
         self._quit_after_save = False
         self._closing = False
+        self._tucked = False                         # minimised, by ourselves
         self.updates = Updates(self.saving, self)
         self._session_end = float("-inf")            # when the computer last asked to shut down
 
@@ -424,6 +427,13 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
                 signal.connect(fn)
         self.media_keys = MediaKeys({"play_pause": self._toggle_play, "next": self._next,
                                      "previous": self._previous, "stop": self._stop})
+        self.media_controls = MediaControls({
+            "play_pause": self._toggle_play, "next": self._next, "previous": self._previous, "stop": self._stop,
+            "raise": self.bring_forward, "quit": self.quit, "move": self._nudge, "open": self._open,
+            "go_to": lambda s: self._nudge(s - self._heard_seconds()),
+            "volume": lambda v: self.volume_btn.set_volume(min(max(v, 0.0), 1.0)),
+            "shuffle": lambda on: on != settings.get("play/shuffle") and self._toggle_shuffle(),
+            "loop": self._set_loop}, self._heard_seconds, self)
         QtGui.QGuiApplication.styleHints().colorSchemeChanged.connect(self._system_changed)
         clean_leftovers(save_dir())
 
@@ -867,7 +877,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self.buttons.sync()
             self.place_grips()
         elif event.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._tucked = False
             self._check_files()
+            if LINUX and self._look_again is not None:
+                self._look_again.start()                  # perhaps another wallpaper: Windows says so by itself
 
     def _pick_track(self, row: int) -> None:
         if not 0 <= row < len(self._queue):
@@ -1310,6 +1323,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         run_worker(job, lambda result: self._decoded(path, result), lambda msg: self._decoded(path, None, msg))
 
     def _decoded(self, path: str, result: tuple | None, error: str = "") -> None:
+        give_back_memory()
         self._decoding = None
         if self._closing:
             return
@@ -1371,6 +1385,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         now = settings.get("play/repeat")
         settings.put("play/repeat", modes[(modes.index(now) + 1) % 3] if now in modes else "off")
         self._modes_changed()
+
+    def _set_loop(self, status: str) -> None:
+        for mode, name in LOOPS.items():
+            if name == status and mode != settings.get("play/repeat"):
+                settings.put("play/repeat", mode)
+                self._modes_changed()
 
     def _modes_changed(self) -> None:
         self._sync_modes()
@@ -1479,6 +1499,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.empty_error.hide()
         self._set_song_state("loaded")
         self._sync_queue()
+        self.media_controls.set_song(shown, artist, os.path.basename(os.path.dirname(path)), picture)
+        self.media_controls.start()
         if self._start_when_ready:
             self._start_playing()
         else:
@@ -1670,8 +1692,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         src = self.player.position_seconds + seconds * self.params.speed
         self._seek(src / total if total else 0)
 
+    def _heard_seconds(self) -> float:
+        return self.player.position_seconds / self.params.speed
+
     def _seek(self, fraction: float) -> None:
         self.player.seek(fraction)
+        self.media_controls.jumped()
         self._tick()                                         # show it now, not at the next look
 
     def _stop(self) -> None:
@@ -1761,6 +1787,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             if state != getattr(self, "_tray_state", None):
                 self._tray_state = state
                 self.tray.set_song(*state)
+        self.media_controls.show(
+            playing, self.player.source_seconds / self.params.speed, self._following() is not None, many,
+            self.volume_btn.slider.value() / 100, settings.get("play/shuffle"), settings.get("play/repeat"))
         if self.mini.isVisible():
             m = self.mini
             if m.title.text() != (label := f"{self._shown} · {self._artist}" if self._artist else self._shown):
@@ -1785,10 +1814,17 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         else:
             self.showMinimized()
 
+    def showMinimized(self) -> None:  # noqa: N802
+        self._tucked = True                           # Wayland doesn't tell, not even when asked
+        super().showMinimized()
+
     def bring_forward(self) -> None:
         self._quit_after_save = False                 # wanted again after all
         self._session_end = float("-inf")
         self.mini.hide()
+        if self._tucked and QtGui.QGuiApplication.platformName() == "wayland":
+            self.hide()                               # no window may undo that there, but a new one can open
+        self._tucked = False
         self.setWindowState(self.windowState() & ~QtCore.Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
@@ -2007,6 +2043,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self.mini.remember_place()
         self.mini.close()
         self.media_keys.stop()
+        self.media_controls.stop()
         if self.tray is not None:
             self.tray.icon.hide()
         self.player.close()

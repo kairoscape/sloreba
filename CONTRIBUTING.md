@@ -8,7 +8,7 @@ Sloreba is meant to stay simple: one main thing per screen, and only a few setti
 You need Python 3.11 or newer (we test with 3.13) and a C++ compiler, which builds the
 [Rubber Band Library](https://breakfastquay.com/rubberband/) from its official source once:
 Visual Studio Build Tools on Windows, `g++` on Linux. Linux also needs
-`sudo apt install python3-venv libportaudio2 libxcb-cursor0`.
+`sudo apt install python3-venv libportaudio2 libxcb-cursor0`, and `libfftw3-dev` to build the faster version.
 
 ```
 .\run.ps1 [song or folder]      Windows

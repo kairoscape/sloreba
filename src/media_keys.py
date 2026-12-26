@@ -1,6 +1,6 @@
 """The keyboard's play/pause, next and previous keys, also while another app is in front.
 
-Windows only for now. On Linux the desktop hands these keys to players over MPRIS (D-Bus).
+Windows only. On Linux the desktop hands these keys to players over D-Bus: see mpris.py.
 The keys are taken when the first song plays and given back when the app quits; if another
 player already holds them, it keeps them.
 """

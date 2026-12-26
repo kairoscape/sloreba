@@ -14,7 +14,7 @@ from . import one_thread  # noqa: F401, I001 - first: it decides how numpy loads
 
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
-from . import settings, themes, updates
+from . import linux, settings, themes, updates
 from .about import log_folder
 from .app import ICON, MAKER, NAME, SLUG, VERSION
 from .main_window import MainWindow
@@ -34,7 +34,8 @@ def main() -> int:
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{MAKER}.{NAME}")
-    app = QtWidgets.QApplication(sys.argv)
+    with linux.like_the_desktop():
+        app = QtWidgets.QApplication(sys.argv)
     _own_libraries_stay_ours()
     app.setApplicationName(NAME)
     app.setApplicationVersion(VERSION)
@@ -141,7 +142,8 @@ def _check() -> int:
     song = np.stack([np.sin(2 * np.pi * 220 * t) * 0.3] * 2).astype(np.float32)
     out = render(song, 44100, Params(speed=0.85, reverb=0.4, bass=0.3))
     load_font()
-    font = QtGui.QFontInfo(QtGui.QFont("Cabin")).family() == "Cabin"
+    # Where Cabin is installed too, Qt tells the two apart by their makers: "Cabin [IMPA]".
+    font = QtGui.QFontInfo(QtGui.QFont("Cabin")).family().split(" [")[0] == "Cabin"
     looks = len(themes.included())
     window = MainWindow()                    # builds every screen, without showing it
     window.player.close()

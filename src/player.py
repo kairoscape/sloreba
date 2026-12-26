@@ -17,7 +17,7 @@ import time
 import traceback
 
 import numpy as np
-from . import default_device
+from . import default_device, linux
 from .dsp import FxChain, Params
 from .stream import Reader, song_times, topology
 
@@ -52,7 +52,8 @@ def _open_output(sr: int, callback):
             )
         except (StopIteration, sd.PortAudioError, ValueError):
             pass                                    # no WASAPI device: use the system default
-    return sd.OutputStream(**opts)
+    with linux.introduced():
+        return sd.OutputStream(**opts)
 
 
 def _refresh_devices() -> None:
@@ -68,10 +69,13 @@ def _refresh_devices() -> None:
             print(f"sound: {exc}", file=sys.stderr)
 
 
-def _go_first() -> None:
+def _go_first(thread: int) -> None:
     """The computer gives this thread its turn before ordinary work, so the song has no gaps while other
-    programs keep it busy. It needs little time, so nothing else gets slower."""
+    programs keep it busy. It needs little time, so nothing else gets slower. On Windows only the thread that
+    asks; there the sound card's own thread already goes first."""
     if sys.platform == "win32":
+        if thread != threading.get_native_id():
+            return
         import ctypes
 
         k32 = ctypes.windll.kernel32
@@ -79,12 +83,7 @@ def _go_first() -> None:
         k32.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
         k32.SetThreadPriority(k32.GetCurrentThread(), 2)             # THREAD_PRIORITY_HIGHEST
     else:
-        import os
-
-        try:                                                         # on Linux a thread has its own
-            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), -10)
-        except OSError:
-            pass                                                     # not allowed for this user
+        linux.go_first(thread)
 
 
 class Player:
@@ -117,6 +116,7 @@ class Player:
         self.ended = False                         # set when playback reaches the end
         self.broken = False                        # set when the song can't be played on
         self.underruns = 0
+        self._card_thread = 0                      # the sound card's own: it hands over the blocks
 
         self._running = True
         self._thread = threading.Thread(target=self._produce, name="sloreba-render", daemon=True)
@@ -230,9 +230,13 @@ class Player:
         )
 
     def _produce(self) -> None:
-        _go_first()
+        _go_first(threading.get_native_id())
         broken = 0                                   # blocks in a row that couldn't be made
+        first = 0                                    # the sound card's thread that goes first already
         while True:
+            if self._card_thread != first:           # every time the sound is opened there is a new one
+                first = self._card_thread
+                _go_first(first)
             with self._cond:
                 while self._running and not self._wanted():
                     self._cond.wait(0.02 if self._playing else 0.5)     # paused: play() wakes it
@@ -382,6 +386,7 @@ class Player:
 
     def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ARG002
         self._beat = time.monotonic()
+        self._card_thread = threading.get_native_id()
         playing = self._playing
         target = self._volume if playing else 0.0
         if self._gain == 0.0 and not playing:

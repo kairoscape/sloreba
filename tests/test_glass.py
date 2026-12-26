@@ -52,7 +52,7 @@ class GlassTest(unittest.TestCase):
                 self.assertTrue(pump(lambda: d.image(False).pixelColor(100, 100).blue() > 50))
             with mock.patch.object(desktop, "_wallpaper", lambda: ""):   # or transparency switched off
                 d.look()
-                self.assertIsNone(d.image(False))
+                self.assertTrue(pump(lambda: d.image(False) is None))
 
     def test_round_corners_stay_clear_and_the_light_is_in_its_place(self):
         with Sandbox() as box:
@@ -103,6 +103,24 @@ class GlassTest(unittest.TestCase):
             for part in ("red", "green", "blue"):
                 self.assertAlmostEqual(getattr(ground.pixelColor(at), part)(),
                                        getattr(expected.pixelColor(at), part)(), delta=2)
+
+    def test_both_windows_are_solid_in_front_of_a_wallpaper(self):
+        """On Linux too, where a window may not know its place. The floating player once had no background."""
+        with Sandbox() as box:
+            w = box.window(song(box.dir / "Album" / "a.wav", 20))
+            self.assertTrue(pump(lambda: w._audio is not None))
+            w.mini.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            desktop.desktop._take(desktop.blurred(plain("#884422")))
+            self.addCleanup(desktop.desktop._take, None)
+            for unplaced in (False, True):
+                with mock.patch.object(frame, "_unplaced", lambda on=unplaced: on), \
+                        mock.patch.object(desktop.desktop, "look", lambda: None):
+                    w.mini.show()
+                    for window in (w, w.mini):
+                        window._ground = None
+                        image = window.grab().toImage()
+                        at = image.pixelColor(image.width() // 2, image.height() - 6)
+                        self.assertEqual(at.alpha(), 255, (type(window).__name__, unplaced))
 
     def test_a_broken_wallpaper_gives_a_solid_window(self):
         with Sandbox() as box:

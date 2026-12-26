@@ -19,7 +19,8 @@
 | Ctrl+, | Settings |
 | Ctrl+Q | Quit |
 
-The media keys on your keyboard work too (Windows).
+The media keys on your keyboard work too. On Linux the song is also in the desktop's notification area and on the lock
+screen, and the buttons on headphones work.
 
 ## Folders and favourites
 
@@ -50,8 +51,8 @@ For more control, add `"dark": {…}` or `"light": {…}` with any of the colour
 [ice.json](../assets/themes/ice.json).
 
 Add `"scene": "rain"`, `"snow"`, `"fireflies"` or `"stars"` for a moving background in your colours. It rests when the
-window is hidden, while the computer saves energy, and when animations are off in Windows
-(*Settings > Accessibility > Visual effects*).
+window is hidden, while the computer saves energy, and when animations are off (Windows: *Settings > Accessibility >
+Visual effects*; Ubuntu: *Settings > Accessibility > Seeing*).
 
 ## Covers
 
@@ -78,4 +79,6 @@ off: *Settings > Look for new versions*. Sloreba then never goes online by itsel
 ## Linux desktops
 
 - Some (GNOME) show no tray icon without an extension; closing the window then quits.
-- On Wayland, the floating player may not stay on top.
+- On Wayland an app can't keep its own window on top. For the floating player, press Alt+Space and choose *Always on
+  Top*. Or use the controls in the notification area.
+- The glass shows your wallpaper on GNOME. Other desktops get the plain background.
