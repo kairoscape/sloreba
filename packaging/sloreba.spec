@@ -69,12 +69,14 @@ def wanted(name: str) -> bool:
 
 
 def still_needed(packed: list) -> list:
-    """Without the system libraries that only something we left out had asked for."""
+    """Without the system libraries that only something we left out had asked for.
+    Those we name ourselves stay: the app opens PortAudio by its name, so nothing else asks for it."""
     from PyInstaller.depend.bindepend import get_imports
 
     by_name = {Path(b[0]).name: b for b in packed}
     system = {n for n, b in by_name.items() if b[1].startswith(("/usr/", "/lib"))}
-    needed, todo = set(), [n for n in by_name if n not in system]
+    ours = {Path(b[0]).name for b in binaries}
+    needed, todo = set(), [n for n in by_name if n not in system or n in ours]
     while todo:
         name = todo.pop()
         if name not in needed:
