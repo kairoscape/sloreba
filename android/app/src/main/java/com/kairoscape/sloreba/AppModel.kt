@@ -3,6 +3,7 @@ package com.kairoscape.sloreba
 import android.app.Application
 import android.content.ComponentName
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -13,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.core.content.ContextCompat
 import com.kairoscape.sloreba.library.Favourites
+import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.Waves
 import com.kairoscape.sloreba.library.readSongs
@@ -81,6 +83,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         Sound.load(app)
         Favourites.load(app)
+        Pictures.load(app)
         val coming = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
         coming.addListener({
             if (coming.isCancelled) return@addListener
@@ -196,6 +199,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 else -> Player.REPEAT_MODE_ALL
             }
         }
+    }
+
+    // --- pictures ---------------------------------------------------------------------------
+    /** Look what is in the folder of pictures. */
+    fun look() {
+        viewModelScope.launch { Pictures.read(getApplication()) }
+    }
+
+    fun pictures(tree: Uri?) {
+        Pictures.choose(getApplication(), tree)
+        look()
     }
 
     fun heart(id: Long) = Favourites.toggle(getApplication(), id)
