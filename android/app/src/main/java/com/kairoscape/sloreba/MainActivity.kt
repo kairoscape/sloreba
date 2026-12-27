@@ -47,7 +47,9 @@ import com.kairoscape.sloreba.ui.LocalLook
 import com.kairoscape.sloreba.ui.PlacesSheet
 import com.kairoscape.sloreba.ui.PlayerScreen
 import com.kairoscape.sloreba.ui.SettingsSheet
+import com.kairoscape.sloreba.ui.Show
 import com.kairoscape.sloreba.ui.Sheet
+import com.kairoscape.sloreba.ui.rememberArt
 import com.kairoscape.sloreba.ui.SongSheet
 import com.kairoscape.sloreba.ui.SoundSheet
 
@@ -115,9 +117,11 @@ class MainActivity : ComponentActivity() {
         var lastSong by remember { mutableStateOf<Song?>(null) }         // still shown while its sheet goes down
         song?.let { lastSong = it }
         val player = open && now != null
+        val show = remember { Show() }
+        val art = rememberArt(model, player)
         LaunchedEffect(now?.playing) { if (now?.playing == true) showOutside() }
         Box(Modifier.fillMaxSize()) {
-            Backdrop(player)
+            Backdrop(player, art, show)
             AnimatedContent(
                 player, Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).imePadding(), label = "screen",
                 transitionSpec = {
@@ -125,7 +129,7 @@ class MainActivity : ComponentActivity() {
                     else fadeIn(tween(200)) togetherWith (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(140)))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model, sound || settings, { sound = true }, { settings = true })
+                if (playing) PlayerScreen(model, show, art != null, sound || settings, { sound = true }, { settings = true })
                 else LibraryScreen(model, allowed, list, { ask.launch(permission) }, { places = true }, { settings = true }, { song = it })
             }
             Sheet(places, { places = false }) {
@@ -141,7 +145,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Sheet(sound, { sound = false }) { SoundSheet() }
-            Sheet(settings, { settings = false }) { SettingsSheet(model.taste) }
+            Sheet(settings, { settings = false }) { SettingsSheet(model.taste, model::pictures) }
         }
     }
 
@@ -149,6 +153,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         check()                                              // it may have been allowed in the settings meanwhile
         Watching.now.value = true
+        model.look()                                         // there may be new pictures in the folder
     }
 
     override fun onStop() {

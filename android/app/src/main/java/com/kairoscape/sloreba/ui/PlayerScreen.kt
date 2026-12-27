@@ -13,7 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,13 +23,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,16 +50,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -68,38 +69,31 @@ import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Song
-import com.kairoscape.sloreba.library.coverOf
 import com.kairoscape.sloreba.sound.MOST_BASS_DB
 import com.kairoscape.sloreba.sound.PRESETS
 import com.kairoscape.sloreba.sound.Sound
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private val EDGE = 24.dp                          // left and right of everything
-private val REST = 354.dp                        // what everything but the cover needs
+private val REST = 354.dp                        // what everything but the picture needs
 private const val QUIET_MS = 6000L               // so long after the last touch the controls step away
 
 /**
- * The song that plays. While nobody touches it, only the song is there: its cover, or without one its shape,
- * in front of the moving theme. A tap brings the controls back. covered: something else lies over it.
+ * The song that plays. While nobody touches it, only the song is there: its picture, which the background draws
+ * (see Art.kt), or without one its shape. A tap brings the controls back. covered: something else lies over it.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PlayerScreen(model: AppModel, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit) {
+fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit) {
     val now by model.now.collectAsStateWithLifecycle()
     BackHandler(!covered) { model.open.value = false }
     val at = now ?: return
-    val context = LocalContext.current
     val songs by model.songs.collectAsStateWithLifecycle()
     val song: Song? = remember(songs, at.id) { songs?.firstOrNull { it.id == at.id } }
     val wave by produceState<FloatArray?>(null, song) {
         value = null
         value = song?.let { model.waves.of(it) }
-    }
-    val cover by produceState<ImageBitmap?>(null, song) {        // the last one stays until the next is there
-        value = song?.let { withContext(Dispatchers.IO) { coverOf(context, it.uri)?.asImageBitmap() } }
     }
     val part = remember(at.id) { mutableFloatStateOf(if (at.seconds > 0) model.position() / at.seconds else 0f) }
     LaunchedEffect(at.id, at.playing, at.seconds) {
@@ -109,14 +103,15 @@ fun PlayerScreen(model: AppModel, covered: Boolean, onSound: () -> Unit, onSetti
         }
     }
 
-    var quiet by remember { mutableStateOf(false) }
+    val quiet = show.quiet
+    DisposableEffect(Unit) { onDispose { show.quiet = false } }
     var touched by remember { mutableStateOf(false) }
     val help = LocalAccessibilityManager.current                // who needs longer gets longer, a screen reader for ever
     LaunchedEffect(quiet, touched, covered, at.playing) {
-        if (!at.playing) quiet = false
+        if (!at.playing) show.quiet = false
         if (quiet || touched || covered || !at.playing) return@LaunchedEffect
         delay(help?.calculateRecommendedTimeoutMillis(QUIET_MS, containsIcons = true, containsText = true, containsControls = true) ?: QUIET_MS)
-        quiet = true
+        show.quiet = true
     }
     HideStatusBar(quiet)
 
@@ -138,8 +133,8 @@ fun PlayerScreen(model: AppModel, covered: Boolean, onSound: () -> Unit, onSetti
             transitionSpec = { if (targetState) fadeIn(tween(700, 200)) togetherWith fadeOut(tween(500)) else fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
         ) { still ->
             val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 800 else 320)
-            if (still) SongAlone(stage, at, cover, wave, { part.floatValue }) { quiet = false }
-            else Controls(stage, model, at, cover, wave, part, onSound, onSettings)
+            if (still) SongAlone(stage, show, at, pictured, wave, { part.floatValue }) { show.quiet = false }
+            else Controls(stage, show, model, at, pictured, wave, part, onSound, onSettings)
         }
     }
 }
@@ -165,22 +160,30 @@ private class Stage(private val shared: SharedTransitionScope, private val side:
     }
 }
 
-@Composable
-private fun Cover(stage: Stage, cover: ImageBitmap, size: Dp, modifier: Modifier = Modifier) =
-    Image(cover, null, modifier.then(stage.glide("cover")).size(size).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
+/** Tells the picture behind the player where the words begin. */
+private fun Modifier.wordsAt(tell: (Offset) -> Unit): Modifier = onGloballyPositioned { tell(it.positionInRoot()) }
 
 /** Only the song. */
 @Composable
-private fun SongAlone(stage: Stage, now: Now, cover: ImageBitmap?, wave: FloatArray?, part: () -> Float, onTap: () -> Unit) {
+private fun SongAlone(stage: Stage, show: Show, now: Now, pictured: Boolean, wave: FloatArray?, part: () -> Float, onTap: () -> Unit) {
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val side = minOf(maxWidth - EDGE * 2, maxHeight - 120.dp, 420.dp).coerceAtLeast(130.dp)
         val high = (maxHeight * .4f).coerceAtMost(320.dp)
-        Column(Modifier.fillMaxSize().padding(horizontal = EDGE), Arrangement.Center, Alignment.CenterHorizontally) {
-            if (cover != null) Cover(stage, cover, side)
-            else Waveform(wave, part, {}, {}, stage.glide("wave").fillMaxWidth().height(high), needle = false)
-            Words(now.title, Modifier.padding(top = 28.dp).then(stage.glide("title")), 24, lines = 2, align = TextAlign.Center)
-            Words(now.artist, Modifier.padding(top = 2.dp).then(stage.glide("artist")), 16, look.muted, align = TextAlign.Center)
+        val aside = pictured && maxWidth > maxHeight                         // the picture is on the left then
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(if (aside) .45f else 1f).padding(horizontal = EDGE)
+                .padding(bottom = if (pictured && !aside) 56.dp else 0.dp),
+            if (pictured && !aside) Arrangement.Bottom else Arrangement.Center, Alignment.CenterHorizontally,
+        ) {
+            if (!pictured) Waveform(wave, part, {}, {}, stage.glide("wave").fillMaxWidth().height(high), needle = false)
+            Column(Modifier.fillMaxWidth().wordsAt { show.alone = it }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Words(now.title, Modifier.padding(top = if (pictured) 0.dp else 28.dp).then(stage.glide("title")), 24, lines = 2, align = TextAlign.Center)
+                Words(now.artist, Modifier.padding(top = 2.dp).then(stage.glide("artist")), 16, look.muted, align = TextAlign.Center)
+            }
+            if (pictured) Canvas(Modifier.padding(top = 22.dp).then(stage.glide("wave")).fillMaxWidth().height(2.dp)) {
+                drawRect(look.off)
+                drawRect(look.accent, size = Size(size.width * part(), size.height))
+            }
         }
         Box(Modifier.matchParentSize().clickable(null, null, onClickLabel = "Show the controls", onClick = onTap))
     }
@@ -188,7 +191,7 @@ private fun SongAlone(stage: Stage, now: Now, cover: ImageBitmap?, wave: FloatAr
 
 @Composable
 private fun Controls(
-    stage: Stage, model: AppModel, now: Now, cover: ImageBitmap?, wave: FloatArray?, part: MutableFloatState,
+    stage: Stage, show: Show, model: AppModel, now: Now, pictured: Boolean, wave: FloatArray?, part: MutableFloatState,
     onSound: () -> Unit, onSettings: () -> Unit,
 ) {
     val look = LocalLook.current
@@ -202,13 +205,13 @@ private fun Controls(
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val high = maxHeight
-            val beside = maxWidth > high && cover != null                    // the phone lies on its side
+            val beside = maxWidth > high && pictured                    // the phone lies on its side
             val room = if (beside) (high - EDGE).coerceAtMost(420.dp) else minOf(high - REST, maxWidth - EDGE * 2).coerceIn(130.dp, 420.dp)
             Row(Modifier.fillMaxSize().padding(horizontal = EDGE), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
-                if (beside) cover?.let { Cover(stage, it, room) }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).heightIn(min = high), Arrangement.Center) {
-                    if (!beside) cover?.let { Cover(stage, it, room, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 22.dp)) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                if (beside) Spacer(Modifier.width(room))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).heightIn(min = high), if (pictured && !beside) Arrangement.Bottom else Arrangement.Center) {
+                    if (pictured && !beside) Spacer(Modifier.height((high - REST).coerceAtLeast(130.dp)))      // the picture is seen here
+                    Row(Modifier.wordsAt { show.controls = it }, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Words(now.title, stage.glide("title"), 24)
                             Words(now.artist, stage.glide("artist"), 16, look.muted)
@@ -225,8 +228,8 @@ private fun Controls(
                             }
                             held = null
                         },
-                        // Without a cover, the song's own shape is what there is to look at.
-                        Modifier.padding(top = 12.dp).then(stage.glide("wave")).fillMaxWidth().height(if (cover != null) 60.dp else (60.dp + room * .6f).coerceAtMost(220.dp)),
+                        // Without a picture, the song's own shape is what there is to look at.
+                        Modifier.padding(top = 12.dp).then(stage.glide("wave")).fillMaxWidth().height(if (pictured) 60.dp else (60.dp + room * .6f).coerceAtMost(220.dp)),
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
                         // As long as it is heard, not as long as it is in the file.
@@ -249,7 +252,7 @@ private fun Controls(
                         )
                     }
                     Row(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp).height(48.dp).clip(RoundedCornerShape(50))
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp, bottom = if (pictured && !beside) 16.dp else 0.dp).height(48.dp).clip(RoundedCornerShape(50))
                             .clickable(role = Role.Button, onClickLabel = "Change the sound", onClick = onSound).padding(horizontal = 18.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {

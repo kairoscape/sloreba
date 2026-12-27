@@ -1,6 +1,6 @@
 # Sloreba for Android: where it stands
 
-Updated 26 December 2026. How to build it: [README.md](README.md).
+Updated 27 December 2026. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
@@ -8,12 +8,20 @@ Updated 26 December 2026. How to build it: [README.md](README.md).
 - The player rests: six seconds after the last touch only the song is there, its cover or without one its shape, in
   front of the moving theme. A tap brings the controls back; the sliders are behind one button that names the sound.
   It stays awake while paused, under an open sheet and for screen readers.
+- The song's picture is part of the background (`ui/Art.kt`, drawn by `ui/Backdrop.kt` between the theme's still
+  picture and its rain or snow). It dissolves where the words begin; how much of it is seen behind them depends on how
+  bright it is (`share`). A cover always melts, a picture from the folder fills the screen while the player rests.
+- A folder of pictures for songs without a cover (`library/Pictures.kt`): chosen in the settings, no new permission.
+  A song keeps its picture, worked out from the two names, so nothing is stored. Never on the lock screen: they may be
+  private. "Change while playing" brings another one every minute.
 - Once all music was distorted: `SoundProcessor` handed the player its whole buffer instead of only the new sound, so
   half of what was heard was left over from before. Fixed;
   `SoundProcessorTest` fails without the fix (3 s of song became 6 s of sound).
 
 ## Not done
 - An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
+- What the drifting picture costs in battery: not measured. In themes that stand still it is the only thing that moves.
+- The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, fast scrolling, seamless change between songs of different sample rates.
 - A signing key of its own (kept outside the repository) before any release: test builds use the debug key.
   The name `com.kairoscape.sloreba` is final once it is in the Play Store.

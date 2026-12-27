@@ -1,6 +1,11 @@
 package com.kairoscape.sloreba.ui
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -35,12 +40,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -49,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairoscape.sloreba.Place
+import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.play.Sleep
 
@@ -115,10 +125,46 @@ fun ColumnScope.SongSheet(song: Song, heart: Boolean, onNext: () -> Unit, onLast
     Spacer(Modifier.height(12.dp))
 }
 
+/** Where the file picker starts: Android gives out no storage as a whole. */
+private val PICTURES = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Pictures")
+
+/** Where pictures for songs without a cover come from. */
+@Composable
+private fun PicturesPart(onChoose: (Uri?) -> Unit) {
+    val look = LocalLook.current
+    val context = LocalContext.current
+    val folder by Pictures.folder.collectAsStateWithLifecycle()
+    val change by Pictures.change.collectAsStateWithLifecycle()
+    var missing by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) onChoose(it) }
+    Words("Pictures", Modifier.padding(top = 22.dp), 20)
+    Words("Shown for songs without a cover", Modifier.padding(top = 2.dp, bottom = 10.dp), 15, look.muted)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).clickable(role = Role.Button, onClickLabel = "Choose a folder") {
+                try {
+                    ask.launch(folder?.tree ?: PICTURES)
+                } catch (_: ActivityNotFoundException) {         // a phone without a file picker
+                    missing = true
+                }
+            }.padding(horizontal = 16.dp),
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            Line(Icon.Folder, if (folder != null) look.accent else look.muted, 22.dp)
+            Words(folder?.let { it.name.ifEmpty { "Your folder" } } ?: "Choose a folder", Modifier.weight(1f), 16)
+            val count = folder?.all?.size
+            if (count != null) Words(if (count == 0) "No pictures" else "$count", size = 15, color = look.muted)
+        }
+        if (folder != null) IconButton(Icon.Close, "Use no pictures", { onChoose(null) })
+    }
+    if (missing) Words("This phone has no app to choose a folder with.", Modifier.padding(top = 8.dp), 15, look.muted, lines = 2)
+    if (folder != null) Box(Modifier.padding(top = 6.dp)) { SwitchRow("Change while playing", change) { Pictures.change(context, it) } }
+}
+
 /** How it looks, and when it stops. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsSheet(taste: Taste) {
+fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit) {
     val look = LocalLook.current
     val theme by taste.theme.collectAsStateWithLifecycle()
     val light by taste.light.collectAsStateWithLifecycle()
@@ -146,6 +192,7 @@ fun SettingsSheet(taste: Taste) {
                 }
             }
         }
+        PicturesPart(onPictures)
         Words("Sleep timer", Modifier.padding(top = 22.dp, bottom = 12.dp), 20)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in listOf(0, 15, 30, 60)) Chip(if (m == 0) "Off" else "$m min", sleep == m, { Sleep.minutes.value = m })
