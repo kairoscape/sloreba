@@ -49,9 +49,9 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
   checks car apps separately), seamless change between songs of different sample rates.
 - The upload key: the owner makes it with `./store.sh`. Test builds use the debug key, so a phone with one of them must
   delete it before it can install the app from Play. The name `com.kairoscape.sloreba` is final once it is there.
-- 1.0.0 was tried on an emulator with Android 17 only. For older ones Android's own checker (`./gradlew lintRelease`)
-  found nothing before the last changes. A phone
-  with Android 9 is planned; there covers, pictures and the lock screen take other ways through the code.
+- 1.0.0 was tried on emulators with Android 17 and 8.0 (permission, list, player, notification, headphone button and
+  widget all work on both), and opens on a phone with Android 16. Not tried: 9 to 15. Emulators with Android 8 need
+  `hw.mainKeys=no`, or Android's own System UI falls over.
 - A release here must **not** be marked "latest": the computer version looks there for its own updates.
 
 ## Tests
