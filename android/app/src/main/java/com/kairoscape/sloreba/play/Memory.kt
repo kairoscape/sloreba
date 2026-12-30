@@ -18,14 +18,16 @@ class Memory(private val context: Context) {
     private val store = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
 
     fun saveSongs(player: Player) {
-        val ids = (0 until player.mediaItemCount).joinToString(",") { player.getMediaItemAt(it).mediaId }
+        val ids = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).mediaId.toLongOrNull() }.joinToString(",")
+        if (ids.isEmpty()) return                            // a file from another app: that is not kept
         store.edit { putString("ids", ids) }
         savePlace(player)
     }
 
-    fun savePlace(player: Player) = store.edit {
+    fun savePlace(player: Player) = if (player.currentMediaItem?.mediaId?.toLongOrNull() == null) Unit else store.edit {
         putInt("index", player.currentMediaItemIndex).putLong("position", player.currentPosition)
         putBoolean("shuffle", player.shuffleModeEnabled).putInt("repeat", player.repeatMode)
+        player.currentMediaItem?.mediaMetadata?.let { putString("title", it.title?.toString()).putString("artist", it.artist?.toString()) }
     }
 
     /** Whether there is anything to go on with. Quick, so it can be asked anywhere. */
@@ -33,6 +35,10 @@ class Memory(private val context: Context) {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         return !store.getString("ids", null).isNullOrEmpty() && context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
+
+    /** What played last, for the widget. */
+    val title get() = store.getString("title", null).orEmpty()
+    val artist get() = store.getString("artist", null).orEmpty()
 
     val shuffle get() = store.getBoolean("shuffle", false)
     val repeat get() = store.getInt("repeat", Player.REPEAT_MODE_ALL)

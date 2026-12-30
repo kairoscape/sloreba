@@ -3,9 +3,12 @@ package com.kairoscape.sloreba.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -14,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -34,10 +38,16 @@ fun ColumnScope.AboutSheet() {
     if (licences) return Licences()
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     Column(Modifier.padding(start = 26.dp, end = 26.dp, top = 18.dp, bottom = 12.dp)) {
-        Words("Sloreba $version", size = 20)
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Snail(Modifier.size(72.dp, 56.dp))
+            Column {
+                Words("Sloreba $version", size = 20)
+                Words("Sometimes you need moments to slow down.", size = 15, color = look.muted, lines = 2)
+            }
+        }
         Words(
             "Your music and pictures stay on this phone. Sloreba can't go online, shows no ads and collects nothing.",
-            Modifier.padding(top = 6.dp), 16, look.muted, lines = 6,
+            Modifier.padding(top = 14.dp), 16, look.muted, lines = 6,
         )
     }
     SheetRow("Privacy policy", "", Icon.Chevron, false) { visit(context, PRIVACY) }

@@ -2,10 +2,12 @@ package com.kairoscape.sloreba
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -14,9 +16,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -42,25 +46,57 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import com.kairoscape.sloreba.library.Favourites
+import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.play.Cut
 import com.kairoscape.sloreba.play.Trouble
 import com.kairoscape.sloreba.play.Watching
+import com.kairoscape.sloreba.sound.Sound
 import com.kairoscape.sloreba.ui.AboutSheet
 import com.kairoscape.sloreba.ui.Backdrop
+import com.kairoscape.sloreba.ui.CutSheet
+import com.kairoscape.sloreba.ui.LibraryAsks
 import com.kairoscape.sloreba.ui.LibraryScreen
+import com.kairoscape.sloreba.ui.ListSheet
 import com.kairoscape.sloreba.ui.LocalLook
+import com.kairoscape.sloreba.ui.NameSheet
 import com.kairoscape.sloreba.ui.Notice
+import com.kairoscape.sloreba.ui.PickSheet
 import com.kairoscape.sloreba.ui.PlacesSheet
 import com.kairoscape.sloreba.ui.PlayerScreen
+import com.kairoscape.sloreba.ui.QueueSheet
 import com.kairoscape.sloreba.ui.SettingsSheet
-import com.kairoscape.sloreba.ui.Show
 import com.kairoscape.sloreba.ui.Sheet
-import com.kairoscape.sloreba.ui.rememberArt
+import com.kairoscape.sloreba.ui.Show
+import com.kairoscape.sloreba.ui.SongAct
 import com.kairoscape.sloreba.ui.SongSheet
+import com.kairoscape.sloreba.ui.SortSheet
 import com.kairoscape.sloreba.ui.SoundSheet
+import com.kairoscape.sloreba.ui.ToListSheet
+import com.kairoscape.sloreba.ui.rememberArt
+import com.kairoscape.sloreba.ui.slow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What lies over the screen. One at a time. */
+private sealed interface Over {
+    data object Places : Over
+    data object Queue : Over
+    data object Sound : Over
+    data object NameSound : Over
+    data object Settings : Over
+    data object About : Over
+    data object Sorting : Over
+    data object CutOff : Over
+    data class One(val song: Song) : Over
+    data class ToList(val songs: kotlin.collections.List<Song>) : Over
+    data class Name(val songs: kotlin.collections.List<Song>) : Over
+    data class List(val key: Long) : Over
+    data class Pick(val key: Long) : Over
+    data class Rename(val key: Long) : Over
+}
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
@@ -72,16 +108,12 @@ class MainActivity : ComponentActivity() {
         check()
         // Turned down for good: Android doesn't ask again, only its settings help.
         if (!yes && askedBefore && !shouldShowRequestPermissionRationale(permission)) {
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
-            } catch (_: ActivityNotFoundException) {
-                Trouble.now.value = "Allow music in the phone's settings, under Apps, Sloreba"
-            }
+            phoneSettings()
         }
         askedBefore = true
     }
 
-    private val askToShow = registerForActivityResult(RequestPermission()) {}
+    private val askToShow = registerForActivityResult(RequestPermission()) { yes -> if (yes) Watching.allowed.value++ }
 
     /** The player on the lock screen and among the notifications needs a yes. Asked once, when music plays. */
     private fun showOutside() {
@@ -106,6 +138,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         check()
+        if (savedInstanceState == null) opened(intent)
         setContent {
             val theme by model.taste.theme.collectAsStateWithLifecycle()
             val light by model.taste.light.collectAsStateWithLifecycle()
@@ -126,15 +159,33 @@ class MainActivity : ComponentActivity() {
         val now by model.now.collectAsStateWithLifecycle()
         val songs by model.songs.collectAsStateWithLifecycle()
         val place by model.place.collectAsStateWithLifecycle()
-        val hearts by Favourites.ids.collectAsStateWithLifecycle()
+        val hearts by Lists.hearts.collectAsStateWithLifecycle()
         val list = rememberLazyListState()
-        var settings by remember { mutableStateOf(false) }
-        var sound by remember { mutableStateOf(false) }
-        var about by remember { mutableStateOf(false) }
-        var places by remember { mutableStateOf(false) }
-        var song by remember { mutableStateOf<Song?>(null) }
-        var lastSong by remember { mutableStateOf<Song?>(null) }         // still shown while its sheet goes down
-        song?.let { lastSong = it }
+        val kept by Lists.kept.collectAsStateWithLifecycle()
+        val sort by model.sort.collectAsStateWithLifecycle()
+        var over by remember { mutableStateOf<Over?>(null) }
+        var last by remember { mutableStateOf<Over?>(null) }             // still shown while its sheet goes down
+        over?.let { last = it }
+        fun close() { over = null }
+        fun go(to: Place) {
+            model.place.value = to
+            model.search.value = null
+            model.open.value = false
+            list.requestScrollToItem(0)
+            close()
+        }
+        val asks = remember {
+            object : LibraryAsks {
+                override fun allow() = ask.launch(permission)
+                override fun places() { over = Over.Places }
+                override fun settings() { over = Over.Settings }
+                override fun song(song: Song) { over = Over.One(song) }
+                override fun sort() { over = Over.Sorting }
+                override fun list(key: Long) { over = Over.List(key) }
+                override fun addTo(key: Long) { over = Over.Pick(key) }
+            }
+        }
+        LaunchedEffect(Unit) { if (Cut.found(this@MainActivity)) over = Over.CutOff }
         val player = open && now != null
         val show = remember { Show() }
         val art = rememberArt(model, player)
@@ -143,31 +194,111 @@ class MainActivity : ComponentActivity() {
             Backdrop(player, art, show)
             AnimatedContent(
                 player, Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).imePadding(), label = "screen",
+                // The new screen rises slowly, the old one sinks back and fades behind it.
                 transitionSpec = {
-                    if (targetState) (slideInVertically(tween(260)) { it / 6 } + fadeIn(tween(200))) togetherWith fadeOut(tween(120))
-                    else fadeIn(tween(200)) togetherWith (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(140)))
+                    (if (targetState) (slideInVertically(slow(760)) { it / 4 } + fadeIn(slow(560))) togetherWith (fadeOut(slow(520)) + scaleOut(slow(760), .93f))
+                    else (fadeIn(slow(560)) + scaleIn(slow(700), .93f)) togetherWith (slideOutVertically(slow(700)) { it / 4 } + fadeOut(slow(460)))).using(SizeTransform(clip = false))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model, show, art != null, sound || settings || about, { sound = true }, { settings = true })
-                else LibraryScreen(model, allowed, list, { ask.launch(permission) }, { places = true }, { settings = true }, { song = it })
+                if (playing) PlayerScreen(model, show, art != null, over != null, { over = Over.Sound }, { over = Over.Settings }, { over = Over.Queue }, { over = Over.One(it) })
+                else LibraryScreen(model, allowed, over != null, list, asks)
             }
             if (player) Notice(Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).padding(top = 56.dp))
-            Sheet(places, { places = false }) {
-                PlacesSheet(songs.orEmpty(), hearts, place) {
-                    model.place.value = it
-                    places = false
-                    list.requestScrollToItem(0)
+            Sheet(over != null, ::close) {
+                val all = songs.orEmpty()
+                when (val o = last) {
+                    null -> Unit
+                    Over.Places -> PlacesSheet(all, kept, place, { over = Over.Name(emptyList()) }, ::go)
+                    Over.Queue -> QueueSheet(model) { ids ->
+                        val by = all.associateBy { it.id }
+                        over = Over.Name(ids.mapNotNull(by::get))
+                    }
+                    Over.Sound -> SoundSheet { over = Over.NameSound }
+                    Over.Settings -> SettingsSheet(model.taste, model::pictures) { over = Over.About }
+                    Over.About -> AboutSheet()
+                    Over.Sorting -> SortSheet(sort) {
+                        model.sort(it)
+                        list.requestScrollToItem(0)
+                        close()
+                    }
+                    Over.CutOff -> CutSheet { close(); phoneSettings() }
+                    is Over.One -> SongSheet(o.song, o.song.id in hearts, place is Place.List && !player) { what ->
+                        when (what) {
+                            SongAct.ToList -> over = Over.ToList(listOf(o.song))
+                            SongAct.OutOfList -> (place as? Place.List)?.let { model.removeFrom(it.key, o.song) }
+                            SongAct.Heart -> model.heart(o.song)
+                            SongAct.Next -> model.next(o.song)
+                            SongAct.Last -> model.last(o.song)
+                            SongAct.Artist -> go(Place.Artist(o.song.artist))
+                            SongAct.Album -> go(Place.Album(o.song.album))
+                            SongAct.Share -> share(o.song)
+                        }
+                        if (what != SongAct.ToList) close()
+                    }
+                    is Over.ToList -> ToListSheet(kept, { over = Over.Name(o.songs) }) { key ->
+                        model.addTo(key, o.songs)
+                        Trouble.now.value = "Added to ${kept.lists.firstOrNull { it.key == key }?.name}"
+                        close()
+                    }
+                    is Over.List -> ListSheet(Place.List(o.key).title(kept), { over = Over.Pick(o.key) }, { over = Over.Rename(o.key) }) { model.delete(o.key); close() }
+                    is Over.Pick -> PickSheet(Place.List(o.key).title(kept), all, kept.lists.firstOrNull { it.key == o.key }?.songs.orEmpty().mapTo(HashSet()) { it.id }) { song, yes ->
+                        if (song == null) close()
+                        else if (yes) model.addTo(o.key, listOf(song)) else model.removeFrom(o.key, song)
+                    }
+                    is Over.Rename -> NameSheet("Rename the playlist", Place.List(o.key).title(kept), "Rename") { model.rename(o.key, it); close() }
+                    is Over.Name -> NameSheet("New playlist", "", "Create") { name ->
+                        val key = model.create(name, o.songs)
+                        if (o.songs.isEmpty()) {                          // made from the list of places: go there, and choose songs
+                            go(Place.List(key))
+                            over = Over.Pick(key)
+                        } else {
+                            Trouble.now.value = "“$name” is ready"
+                            close()
+                        }
+                    }
+                    Over.NameSound -> NameSheet("Name this sound", "", "Keep") { Sound.keep(this@MainActivity, it); over = Over.Sound }
                 }
             }
-            Sheet(song != null, { song = null }) {
-                lastSong?.let { s ->
-                    SongSheet(s, s.id in hearts, { model.next(s); song = null }, { model.last(s); song = null }, { model.heart(s.id); song = null })
-                }
-            }
-            Sheet(sound, { sound = false }) { SoundSheet() }
-            Sheet(settings, { settings = false }) { SettingsSheet(model.taste, model::pictures) { settings = false; about = true } }
-            Sheet(about, { about = false }) { AboutSheet() }
         }
+    }
+
+    private fun phoneSettings() = try {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    } catch (_: ActivityNotFoundException) {
+        Trouble.now.value = "Open the phone's settings, then Apps, Sloreba"
+    }
+
+    private fun share(song: Song) {
+        val send = Intent(Intent.ACTION_SEND).setType(contentResolver.getType(song.uri) ?: "audio/*").putExtra(Intent.EXTRA_STREAM, song.uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(song.title, song.uri)
+        try {
+            startActivity(Intent.createChooser(send, song.title))
+        } catch (_: RuntimeException) {                      // nothing to share with, or not allowed to hand it on
+            Trouble.now.value = "This song can't be shared from here"
+        }
+    }
+
+    /** A song opened from a file manager or a chat. Only what another app hands over, never a path. */
+    private fun opened(intent: Intent?) {
+        val file = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+        intent.action = null                                 // once, not again when the phone is turned
+        if (file.scheme != "content") return
+        lifecycleScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                } catch (_: RuntimeException) {              // whatever the other app does wrong
+                    null
+                }
+            }
+            model.open(file, name?.substringBeforeLast('.')?.take(200)?.ifEmpty { null } ?: "Opened song")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        opened(intent)
     }
 
     override fun onStart() {

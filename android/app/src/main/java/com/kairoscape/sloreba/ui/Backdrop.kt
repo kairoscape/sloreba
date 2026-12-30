@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.PowerManager
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +50,7 @@ fun Backdrop(moves: Boolean, art: Art?, show: Show) {
     val name = look.scene
     val seconds = remember { mutableFloatStateOf(0f) }                    // for the picture to drift
     val picture = @Composable {
-        Crossfade(if (moves) art else null, animationSpec = tween(if (moves) 1300 else 200), label = "picture") {
+        Crossfade(if (moves) art else null, animationSpec = if (moves) slow(1700) else slow(500), label = "picture") {
             if (it != null) Picture(it, show) { seconds.floatValue }
         }
     }

@@ -5,6 +5,9 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 /** Everything that can be set about the sound, in the same units as on the computer (src/dsp.py). */
 data class Params(
@@ -19,6 +22,15 @@ data class Params(
 )
 
 const val MOST_BASS_DB = 15f
+
+fun Params.toJson(): JSONObject = JSONObject().put("speed", speed.toDouble()).put("pitch", pitch.toDouble()).put("keep", keepPitch)
+    .put("reverb", reverb.toDouble()).put("bass", bass.toDouble()).put("underwater", underwater).put("telephone", telephone).put("8d", eightD)
+
+fun params(o: JSONObject) = Params(
+    o.optDouble("speed", 1.0).toFloat().coerceIn(.5f, 2f), o.optDouble("pitch", 0.0).toFloat().coerceIn(-12f, 12f), o.optBoolean("keep", true),
+    o.optDouble("reverb", 0.0).toFloat().coerceIn(0f, 1f), o.optDouble("bass", 0.0).toFloat().coerceIn(0f, 1f),
+    o.optBoolean("underwater"), o.optBoolean("telephone"), o.optBoolean("8d"),
+)
 
 val PRESETS = listOf(
     "Original" to Params(),
@@ -35,6 +47,18 @@ object Sound {
     val params: StateFlow<Params> = state.asStateFlow()
     private var loaded = false
 
+    private val own = MutableStateFlow<List<Pair<String, Params>>>(emptyList())
+    /** Sounds the owner made and gave a name. */
+    val mine: StateFlow<List<Pair<String, Params>>> = own.asStateFlow()
+
+    fun keep(context: Context, name: String) = mine(context, own.value.filter { it.first != name } + (name to state.value))
+    fun forget(context: Context, name: String) = mine(context, own.value.filter { it.first != name })
+
+    private fun mine(context: Context, all: List<Pair<String, Params>>) {
+        own.value = all
+        store(context).edit { putString("mine", JSONArray().apply { for ((name, p) in all) put(p.toJson().put("name", name)) }.toString()) }
+    }
+
     fun set(p: Params) {
         state.value = p
     }
@@ -48,6 +72,11 @@ object Sound {
             s.getBoolean("keep", true), s.getFloat("reverb", 0f).coerceIn(0f, 1f), s.getFloat("bass", 0f).coerceIn(0f, 1f),
             s.getBoolean("underwater", false), s.getBoolean("telephone", false), s.getBoolean("8d", false),
         )
+        own.value = try {
+            JSONArray(s.getString("mine", "[]")).let { a -> (0 until a.length()).map { a.getJSONObject(it).run { getString("name") to params(this) } } }
+        } catch (_: JSONException) {
+            emptyList()
+        }
     }
 
     fun save(context: Context) {
