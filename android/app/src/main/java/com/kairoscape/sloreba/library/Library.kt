@@ -8,12 +8,15 @@ import android.provider.MediaStore.Audio.Media
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import java.text.Collator
+import java.text.Normalizer
 
 data class Song(
     val id: Long, val title: String, val artist: String, val album: String,
     val folder: String, val folderName: String, val seconds: Float, val added: Long,
 ) {
     val uri: Uri get() = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)
+    /** What a search looks in. */
+    val words: String by lazy(LazyThreadSafetyMode.PUBLICATION) { plain("$title $artist") }
     /** What stands under the title. */
     val under: String get() = artist.ifEmpty { folderName }
 
@@ -26,6 +29,14 @@ data class Song(
 
 /** The songs on this phone, by name. Android keeps the list; this only asks for it. */
 fun readSongs(context: Context): List<Song> {
+    val songs = findSongs(context)
+    val names = Collator.getInstance()
+    val keys = songs.associateWith { names.getCollationKey(it.title) }
+    return songs.sortedBy { keys.getValue(it) }
+}
+
+/** The same, in no order: much quicker when there are thousands. */
+fun findSongs(context: Context): List<Song> {
     val paths = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     @Suppress("DEPRECATION") val place = if (paths) Media.RELATIVE_PATH else Media.DATA
     val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.DATE_ADDED, place)
@@ -36,13 +47,16 @@ fun readSongs(context: Context): List<Song> {
             val folder = (if (paths) path else path.substringBeforeLast('/', "")).trimEnd('/')
             songs += Song(
                 c.getLong(0), c.getString(1).orEmpty().trim().ifEmpty { "Untitled" }, known(c.getString(2)), known(c.getString(3)),
-                folder, folder.substringAfterLast('/').ifEmpty { "Phone" }, c.getLong(4) / 1000f, c.getLong(5),
+                folder, folder.substringAfterLast('/').ifEmpty { "Phone" }, c.getLong(4).coerceAtLeast(0) / 1000f, c.getLong(5),   // a broken file can be less than nothing long
             )
         }
     }
-    val names = Collator.getInstance()
-    val keys = songs.associateWith { names.getCollationKey(it.title) }
-    return songs.sortedBy { keys.getValue(it) }
+    return songs
 }
+
+/** For searching: "Beyonce" finds "Beyoncé". */
+fun plain(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFD).replace(MARKS, "").lowercase()
+
+private val MARKS = Regex("\\p{Mn}+")
 
 private fun known(name: String?): String = name?.trim()?.takeIf { it != "<unknown>" }.orEmpty()

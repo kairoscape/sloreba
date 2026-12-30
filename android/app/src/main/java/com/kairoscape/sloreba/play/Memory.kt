@@ -10,7 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
-import com.kairoscape.sloreba.library.readSongs
+import com.kairoscape.sloreba.library.findSongs
 
 /** Which songs were on, and where: the next start goes on there. */
 @OptIn(UnstableApi::class)
@@ -42,13 +42,16 @@ class Memory(private val context: Context) {
         val ids = store.getString("ids", null)?.split(',')?.mapNotNull(String::toLongOrNull).orEmpty()
         if (ids.isEmpty()) return null
         val songs = try {
-            readSongs(context).associateBy { it.id }
+            findSongs(context).associateBy { it.id }
         } catch (_: RuntimeException) {                      // not allowed to see the songs any more, or Android's list is broken
             return null
         }
         val index = store.getInt("index", 0)
         val there = ids.withIndex().filter { it.value in songs }
-        if (there.isEmpty()) return null
+        if (there.isEmpty()) {
+            store.edit { remove("ids") }                     // all of them are gone: headphones need not ask again
+            return null
+        }
         val same = there.indexOfFirst { it.index == index }  // the song may be gone, or others before it
         return MediaItemsWithStartPosition(
             there.map { songs.getValue(it.value).item() }, maxOf(same, 0),

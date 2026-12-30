@@ -25,9 +25,11 @@ import com.kairoscape.sloreba.MainActivity
 import com.kairoscape.sloreba.R
 import com.kairoscape.sloreba.sound.Sound
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -46,6 +48,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: Player
     private lateinit var memory: Memory
     private lateinit var covers: Covers
+    private lateinit var before: Deferred<MediaItemsWithStartPosition?>        // read once at the start, for whoever asks first
     private var session: MediaSession? = null
 
     override fun onCreate() {
@@ -53,6 +56,7 @@ class PlaybackService : MediaSessionService() {
         Sound.load(this)
         memory = Memory(this)
         covers = Covers(this)
+        before = scope.async(Dispatchers.IO) { memory.load() }
         val reserve = Reserve(this)
         player = songPlayer(this, reserve)
         player.shuffleModeEnabled = memory.shuffle
@@ -100,7 +104,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch {                                       // go on where it stopped, once the songs are read
-            val before = withContext(Dispatchers.IO) { memory.load() } ?: return@launch
+            val before = before.await() ?: return@launch
             if (player.mediaItemCount == 0) player.setMediaItems(before.mediaItems, before.startIndex, before.startPositionMs)
         }
     }
@@ -120,7 +124,7 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<MediaItemsWithStartPosition> {
             val answer = SettableFuture.create<MediaItemsWithStartPosition>()
             scope.launch {
-                val before = withContext(Dispatchers.IO) { memory.load() }
+                val before = if (player.mediaItemCount == 0 && !before.isCompleted) before.await() else withContext(Dispatchers.IO) { memory.load() }
                 if (before != null) answer.set(before) else answer.setException(UnsupportedOperationException())
             }
             return answer

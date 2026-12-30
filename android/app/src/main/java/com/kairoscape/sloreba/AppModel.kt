@@ -18,6 +18,7 @@ import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.Waves
+import com.kairoscape.sloreba.library.plain
 import com.kairoscape.sloreba.library.readSongs
 import com.kairoscape.sloreba.play.PlaybackService
 import com.kairoscape.sloreba.play.Trouble
@@ -30,10 +31,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.Normalizer
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 
@@ -77,8 +78,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             is Place.Folder -> all.orEmpty().filter { it.folder == place.path }
         }
         val words = plain(search.orEmpty()).split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) here else here.filter { s -> plain("${s.title} ${s.artist}").let { name -> words.all { it in name } } }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        if (words.isEmpty()) here else here.filter { s -> words.all { it in s.words } }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var player: MediaController? = null
     private var queue: List<Long> = emptyList()              // what was given to the player last
@@ -133,6 +134,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             wanted?.invoke(p)
             wanted = null
         }, ContextCompat.getMainExecutor(app))
+    }
+
+    /** The app is left: what still waits must not start behind the owner's back, and Android wouldn't let it. */
+    fun leave() {
+        wanted = null
     }
 
     /** Now, or as soon as the player is there. */
@@ -268,8 +274,3 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         player?.release()
     }
 }
-
-/** For searching: "Beyonce" finds "Beyoncé". */
-private fun plain(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFD).replace(MARKS, "").lowercase()
-
-private val MARKS = Regex("\\p{Mn}+")

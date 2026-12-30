@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         Watching.now.value = false
         Start.well(this)
+        model.leave()
         super.onStop()
     }
 }
