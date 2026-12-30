@@ -4,12 +4,12 @@ Checked against Google's help pages on 30 December 2026. The rules change: if th
 
 ## Where it stands (30 December 2026)
 
-Done in the Play Console: the app, its texts and pictures, every declaration but one, category and contact.
+Done in the Play Console: the app, its texts and pictures, every declaration, category and contact.
 1.0.0 (version code 1) is in **internal testing**, for the owner only. Nothing has been sent to Google for review.
 
 Still open:
-- Foreground service: needs a link to the video (`background-playback.mp4`, unlisted on YouTube).
-- Then the closed test: all countries, at least 12 testers for 14 days.
+- The closed test: all countries, at least 12 testers for 14 days.
+- The video for the foreground service is on the branch `store-video`.
 - The pictures are not labelled as made with AI (the owner's decision). Think of it again when pictures change.
 - *Automatic protection* is on, Google's default for new apps.
 
@@ -37,7 +37,7 @@ Leave **Play App Signing** on: Google then keeps the real key, and a lost upload
 | Content rating | Category: all other app types. Violence, sexuality, language, drugs, gambling: no. Users talk to each other, share where they are, buy things: no |
 | Target audience | 13 and older. Younger brings in Google's rules for families |
 | Data safety | Does the app collect or share any of the required user data types? **No** |
-| Foreground service | **Media playback.** "The user starts a song. It goes on with the screen off or in another app, and can be paused from the notification, the lock screen or headphones." Google wants a link to a video: upload `background-playback.mp4` (unlisted on YouTube works) |
+| Foreground service | **Media playback.** "The user starts a song. It goes on with the screen off or in another app, and can be paused from the notification, the lock screen or headphones." The video: https://github.com/kairoscape/sloreba/blob/store-video/README.md |
 | Government, financial, health, news app | No |
 | Advertising ID | No |
 
