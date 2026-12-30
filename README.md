@@ -11,6 +11,3 @@ What the video shows:
 
 **[The video as mp4](https://github.com/kairoscape/sloreba/raw/store-video/background-playback.mp4)** (32 seconds, 1.3 MB, a
 screen recording without sound)
-
-This is why the app uses Android's `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permission. The app itself is on
-[main](https://github.com/kairoscape/sloreba). Google's reviewers open this page, so this branch has to stay.
