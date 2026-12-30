@@ -42,7 +42,7 @@ fun ColumnScope.AboutSheet() {
             Snail(Modifier.size(72.dp, 56.dp))
             Column {
                 Words("Sloreba $version", size = 20)
-                Words("Sometimes you need moments to slow down.", size = 15, color = look.muted, lines = 2)
+                Words("Some moments need a slower song.", size = 15, color = look.muted, lines = 2)
             }
         }
         Words(
