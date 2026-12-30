@@ -13,7 +13,14 @@ static int16_t *samples(JNIEnv *env, jobject buffer, jint offset) {
 
 #define CALL(type, name) extern "C" JNIEXPORT type JNICALL Java_com_kairoscape_sloreba_sound_Engine_##name
 
-CALL(jlong, create)(JNIEnv *, jclass, jint sampleRate) { return reinterpret_cast<jlong>(new Engine(sampleRate)); }
+// 0: there is no memory for it. The app then plays songs as they are.
+CALL(jlong, create)(JNIEnv *, jclass, jint sampleRate) {
+    try {
+        return reinterpret_cast<jlong>(new Engine(sampleRate));
+    } catch (...) {
+        return 0;
+    }
+}
 
 CALL(void, destroy)(JNIEnv *, jclass, jlong handle) { delete at(handle); }
 

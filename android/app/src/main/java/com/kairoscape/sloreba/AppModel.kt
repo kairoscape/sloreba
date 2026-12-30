@@ -13,12 +13,14 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.core.content.ContextCompat
+import com.google.common.util.concurrent.ListenableFuture
 import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.Waves
 import com.kairoscape.sloreba.library.readSongs
 import com.kairoscape.sloreba.play.PlaybackService
+import com.kairoscape.sloreba.play.Trouble
 import com.kairoscape.sloreba.sound.Sound
 import com.kairoscape.sloreba.ui.Taste
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
 
 /** Where songs are looked at: all of them, those with a heart, the newest, or one folder. */
 sealed interface Place {
@@ -84,16 +88,59 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         Sound.load(app)
         Favourites.load(app)
         Pictures.load(app)
-        val coming = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
-        coming.addListener({
-            if (coming.isCancelled) return@addListener
-            player = coming.get().also {
-                it.addListener(object : Player.Listener {
-                    override fun onEvents(player: Player, events: Player.Events) = look(player)
-                })
-                look(it)
+        connect()
+    }
+
+    private var coming: ListenableFuture<MediaController>? = null
+    private var wanted: ((MediaController) -> Unit)? = null  // asked for before the player was there
+    private var closed = false
+
+    /** To the player, which lives in its own service. Android may close that: then again, when it is needed. */
+    fun connect() {
+        if (closed || player != null || coming != null) return
+        val app = getApplication<Application>()
+        val lost = object : MediaController.Listener {
+            override fun onDisconnected(controller: MediaController) {
+                if (closed || player !== controller) return
+                player = null
+                now.value = null
+                controller.release()
             }
+        }
+        val next = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).setListener(lost).buildAsync()
+        coming = next
+        next.addListener({
+            coming = null
+            val p = try {
+                next.get()
+            } catch (_: ExecutionException) {                // the service didn't answer
+                null
+            } catch (_: CancellationException) {
+                null
+            }
+            if (p == null || closed) {
+                p?.release()
+                if (!closed && wanted != null) Trouble.now.value = "The player didn't start. Please try again."
+                wanted = null
+                return@addListener
+            }
+            player = p
+            queue = emptyList()
+            p.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = look(player)
+            })
+            look(p)
+            wanted?.invoke(p)
+            wanted = null
         }, ContextCompat.getMainExecutor(app))
+    }
+
+    /** Now, or as soon as the player is there. */
+    private fun ask(work: (MediaController) -> Unit) {
+        val p = player
+        if (p != null) return work(p)
+        wanted = work
+        connect()
     }
 
     private fun look(p: Player) {
@@ -134,14 +181,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     readSongs(getApplication())
                 } catch (_: SecurityException) {
                     null
+                } catch (_: RuntimeException) {              // Android's own list is broken or busy: keep what there was
+                    songs.value.orEmpty()
                 }
             }
         }
     }
 
     // --- playing ----------------------------------------------------------------------------
-    fun play(list: List<Song>, song: Song) {
-        val p = player ?: return
+    fun play(list: List<Song>, song: Song) = ask { p ->
         val ids = list.map { it.id }
         val at = ids.indexOf(song.id)
         if (ids == queue && p.mediaItemCount == ids.size) {
@@ -157,8 +205,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun next(song: Song) = add(song, (player?.currentMediaItemIndex ?: -1) + 1)
     fun last(song: Song) = add(song, player?.mediaItemCount ?: 0)
 
-    private fun add(song: Song, at: Int) {
-        val p = player ?: return
+    private fun add(song: Song, at: Int) = ask { p ->
         queue = emptyList()
         val empty = p.mediaItemCount == 0
         p.addMediaItem(if (empty) 0 else at, song.item())
@@ -215,7 +262,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun heart(id: Long) = Favourites.toggle(getApplication(), id)
 
     override fun onCleared() {
+        closed = true
         getApplication<Application>().contentResolver.unregisterContentObserver(changes)
+        coming?.let(MediaController::releaseFuture)
         player?.release()
     }
 }

@@ -1,10 +1,14 @@
 package com.kairoscape.sloreba.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,8 +42,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +56,7 @@ import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.play.Trouble
 import kotlinx.coroutines.delay
 
 @Composable
@@ -65,7 +74,7 @@ fun LibraryScreen(
     BackHandler(search != null) { model.search.value = null }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(76.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val asked = search
             if (asked != null) {
                 Spacer(Modifier.width(12.dp))
@@ -100,6 +109,7 @@ fun LibraryScreen(
                 }
             }
         }
+        Notice()
         now?.let { MiniPlayer(model, it) }
     }
 }
@@ -126,13 +136,13 @@ private fun Search(text: String, modifier: Modifier, onChange: (String) -> Unit)
 private fun SongRow(number: Int, song: Song, playing: Boolean, heart: Boolean, onPlay: () -> Unit, onMore: () -> Unit, onHeart: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(16.dp)).background(if (playing) look.playing else Color.Transparent)
+        Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(16.dp)).background(if (playing) look.playing else Color.Transparent)
             .drawBehind { if (playing) drawRect(look.accent, androidx.compose.ui.geometry.Offset(0f, size.height * .28f), Size(3.dp.toPx(), size.height * .44f)) }
             .combinedClickable(role = Role.Button, onLongClickLabel = "More", onLongClick = onMore, onClick = onPlay).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Words("$number", Modifier.width(if (number > 999) 44.dp else 36.dp), 15, if (playing) look.accent else look.muted)
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp, top = 6.dp, bottom = 6.dp)) {
             Words(song.title, size = 17)
             if (song.under.isNotEmpty()) Words(song.under, size = 14, color = look.muted)
         }
@@ -148,10 +158,34 @@ private fun Message(title: String, text: String, button: String? = null, onClick
         Words(text, Modifier.padding(top = 8.dp), 16, look.muted, lines = 5, align = TextAlign.Center)
         if (button != null) {
             Box(
-                Modifier.padding(top = 24.dp).height(52.dp).clip(RoundedCornerShape(50)).background(look.accent)
+                Modifier.padding(top = 24.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(50)).background(look.accent)
                     .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
                 Alignment.Center,
             ) { Words(button, size = 17, color = look.accentText) }
+        }
+    }
+}
+
+/** What went wrong, for a moment. */
+@Composable
+fun Notice(modifier: Modifier = Modifier) {
+    val look = LocalLook.current
+    val text by Trouble.now.collectAsStateWithLifecycle()
+    var last by remember { mutableStateOf("") }              // still shown while it goes away
+    text?.let { last = it }
+    LaunchedEffect(text) {
+        if (text != null) {
+            delay(5000)
+            Trouble.now.value = null
+        }
+    }
+    AnimatedVisibility(text != null, modifier.fillMaxWidth(), enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), Alignment.Center) {
+            Words(
+                last, Modifier.clip(RoundedCornerShape(16.dp)).background(look.menu).semantics { liveRegion = LiveRegionMode.Polite }
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                15, lines = 3, align = TextAlign.Center,
+            )
         }
     }
 }
@@ -168,16 +202,18 @@ private fun MiniPlayer(model: AppModel, now: Now) {
         }
     }
     Row(
-        Modifier.fillMaxWidth().height(70.dp)
+        Modifier.fillMaxWidth().heightIn(min = 70.dp)
             .clickable(role = Role.Button, onClickLabel = "Open the player") { model.open.value = true }
             .drawBehind {
                 val thin = 2.dp.toPx()                       // the edge to the list shows how far the song is
                 drawRect(look.groove, size = Size(size.width, thin))
                 drawRect(look.accent, size = Size(size.width * part.coerceIn(0f, 1f), thin))
-            }.padding(start = 24.dp, end = 12.dp),
+            }.pointerInput(Unit) { detectVerticalDragGestures { _, by -> if (by < -2.dp.toPx()) model.open.value = true } }.padding(start = 16.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Line(Icon.Up, look.muted, 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Words(now.title, size = 17)
             if (now.artist.isNotEmpty()) Words(now.artist, size = 14, color = look.muted)
         }

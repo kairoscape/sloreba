@@ -112,7 +112,7 @@ class PlaybackService : MediaSessionService() {
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = Futures.immediateFuture(
-            mediaItems.map { it.buildUpon().setUri(address(it.mediaId)).build() },
+            mediaItems.mapNotNull { item -> item.mediaId.toLongOrNull()?.let { item.buildUpon().setUri(address(it)).build() } },
         )
 
         override fun onPlaybackResumption(
@@ -127,7 +127,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun address(id: String): Uri = "content://media/external/audio/media/$id".toUri()
+    private fun address(id: Long): Uri = "content://media/external/audio/media/$id".toUri()
 
     private val listener = object : Player.Listener {
         private var failures = 0
@@ -149,6 +149,8 @@ class PlaybackService : MediaSessionService() {
 
         /** A song that is gone or broken: go on with the next one, but not for ever. */
         override fun onPlayerError(error: PlaybackException) {
+            val name = player.currentMediaItem?.mediaMetadata?.title
+            Trouble.now.value = if (name.isNullOrEmpty()) "That song can't be played" else "“$name” can't be played"
             if (++failures > minOf(player.mediaItemCount, 5) || !player.hasNextMediaItem()) return
             player.seekToNextMediaItem()
             player.prepare()

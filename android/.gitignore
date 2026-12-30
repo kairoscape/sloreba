@@ -12,3 +12,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# The clip for the Play Console: made again when needed
+/store/*.mp4

@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +28,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,8 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -88,10 +93,10 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
 }
 
 @Composable
-private fun SheetRow(text: String, more: String, icon: Icon, on: Boolean, onClick: () -> Unit) {
+fun SheetRow(text: String, more: String, icon: Icon, on: Boolean, onClick: () -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(56.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
             .background(if (on) look.playing else Color.Transparent).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
@@ -141,7 +146,7 @@ private fun PicturesPart(onChoose: (Uri?) -> Unit) {
     Words("Shown for songs without a cover", Modifier.padding(top = 2.dp, bottom = 10.dp), 15, look.muted)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).clickable(role = Role.Button, onClickLabel = "Choose a folder") {
+            Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).clickable(role = Role.Button, onClickLabel = "Choose a folder") {
                 try {
                     ask.launch(folder?.tree ?: PICTURES)
                 } catch (_: ActivityNotFoundException) {         // a phone without a file picker
@@ -161,10 +166,35 @@ private fun PicturesPart(onChoose: (Uri?) -> Unit) {
     if (folder != null) Box(Modifier.padding(top = 6.dp)) { SwitchRow("Change while playing", change) { Pictures.change(context, it) } }
 }
 
+/** In place of a plain dot, for the themes that move: what moves in them. On a square of 24 by 24. */
+private val MOVES = mapOf(
+    "rain" to listOf(6f to 5f, 13f to 9f, 19f to 4f, 9f to 15f, 17f to 16f),
+    "snow" to listOf(6f to 6f, 14f to 4f, 19f to 10f, 9f to 13f, 16f to 18f, 5f to 19f),
+    "stars" to listOf(5f to 8f, 11f to 4f, 18f to 7f, 14f to 13f, 6f to 17f, 19f to 18f),
+    "fireflies" to listOf(6f to 9f, 14f to 5f, 18f to 13f, 10f to 17f),
+)
+
+@Composable
+private fun Falling(scene: String, look: Look) = Canvas(Modifier.size(26.dp)) {
+    val k = size.width / 24
+    MOVES[scene].orEmpty().forEachIndexed { i, (x, y) ->
+        val at = Offset(x * k, y * k)
+        when (scene) {
+            "rain" -> drawLine(look.accent, at - Offset(0f, 2.6f * k), at + Offset(0f, 2.6f * k), 1.6f * k, StrokeCap.Round)
+            "snow" -> drawCircle(look.accent, (if (i % 2 == 0) 1.9f else 1.3f) * k, at)
+            "stars" -> drawCircle(look.accent, (if (i % 3 == 1) 1.6f else .9f) * k, at)
+            else -> {
+                drawCircle(look.accent.copy(alpha = .3f), 3.2f * k, at)
+                drawCircle(look.accent, 1.4f * k, at)
+            }
+        }
+    }
+}
+
 /** How it looks, and when it stops. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit) {
+fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit, onAbout: () -> Unit) {
     val look = LocalLook.current
     val theme by taste.theme.collectAsStateWithLifecycle()
     val light by taste.light.collectAsStateWithLifecycle()
@@ -172,7 +202,10 @@ fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 22.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Words("Theme", size = 20)
-            IconButton(if (light) Icon.Sun else Icon.Moon, if (light) "Dark" else "Light", { taste.light(!light) })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Dark", !light, { taste.light(false) })
+                Chip("Light", light, { taste.light(true) })
+            }
         }
         for (row in taste.themes.chunked(5)) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -186,7 +219,7 @@ fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit) {
                             Modifier.size(50.dp).border(2.dp, if (t.id == theme.id) look.accent else Color.Transparent, CircleShape).padding(5.dp)
                                 .clip(CircleShape).background(Brush.linearGradient(listOf(l.canvasTop, l.canvasLow))).border(1.dp, look.line, CircleShape),
                             Alignment.Center,
-                        ) { Box(Modifier.size(20.dp).background(Brush.linearGradient(listOf(l.accentFar, l.accent)), CircleShape)) }
+                        ) { if (t.scene == null) Box(Modifier.size(20.dp).background(Brush.linearGradient(listOf(l.accentFar, l.accent)), CircleShape)) else Falling(t.scene, l) }
                         Words(t.name, Modifier.padding(top = 4.dp), 13, if (t.id == theme.id) look.text else look.muted, align = TextAlign.Center)
                     }
                 }
@@ -196,6 +229,13 @@ fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit) {
         Words("Sleep timer", Modifier.padding(top = 22.dp, bottom = 12.dp), 20)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in listOf(0, 15, 30, 60)) Chip(if (m == 0) "Off" else "$m min", sleep == m, { Sleep.minutes.value = m })
+        }
+        Row(
+            Modifier.padding(top = 14.dp).offset(x = (-10).dp).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onAbout).padding(horizontal = 10.dp),
+            Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+        ) {
+            Words("About and privacy", color = look.muted)
+            Line(Icon.Chevron, look.muted, 18.dp)
         }
     }
 }

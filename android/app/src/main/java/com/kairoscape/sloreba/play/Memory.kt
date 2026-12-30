@@ -1,6 +1,9 @@
 package com.kairoscape.sloreba.play
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.content.edit
 import androidx.media3.common.C
@@ -25,6 +28,12 @@ class Memory(private val context: Context) {
         putBoolean("shuffle", player.shuffleModeEnabled).putInt("repeat", player.repeatMode)
     }
 
+    /** Whether there is anything to go on with. Quick, so it can be asked anywhere. */
+    fun something(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        return !store.getString("ids", null).isNullOrEmpty() && context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+
     val shuffle get() = store.getBoolean("shuffle", false)
     val repeat get() = store.getInt("repeat", Player.REPEAT_MODE_ALL)
 
@@ -34,7 +43,7 @@ class Memory(private val context: Context) {
         if (ids.isEmpty()) return null
         val songs = try {
             readSongs(context).associateBy { it.id }
-        } catch (_: SecurityException) {                     // not allowed to see the songs any more
+        } catch (_: RuntimeException) {                      // not allowed to see the songs any more, or Android's list is broken
             return null
         }
         val index = store.getInt("index", 0)

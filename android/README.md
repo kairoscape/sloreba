@@ -20,6 +20,11 @@ debugging on: `adb install -r app/build/outputs/apk/release/app-release.apk`
 It is signed with the test key Android Studio made on your computer. Only an app built with the same key can
 replace it; to change to another one, uninstall it first.
 
+## For the Play Store
+
+`./store.sh` builds the file to upload, and the first time it makes the key for it, outside this repository.
+[store/play-console.md](store/play-console.md) has all the steps.
+
 ## Working on it
 
 [HANDOFF.md](HANDOFF.md) says what is done, what isn't, and how to test.

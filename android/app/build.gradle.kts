@@ -1,9 +1,17 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
 val shared = rootProject.layout.projectDirectory.dir("../assets")          // the computer's themes and font
+
+// store.sh builds for the Play Store, with a key that is kept outside this repository. Everything else is for trying out.
+val store = providers.gradleProperty("store").isPresent
+val key = Properties().apply {
+    if (store) load(providers.fileContents(rootProject.layout.projectDirectory.file("keystore.properties")).asText.get().reader())
+}
 
 android {
     namespace = "com.kairoscape.sloreba"
@@ -15,9 +23,9 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }  // the last one: Chromebooks, emulators
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
 
@@ -28,15 +36,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (store) create("store") {
+            storeFile = file(key.getProperty("storeFile"))
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("storePassword")
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            ndk { abiFilters += "x86_64" }                                  // for the emulator
         }
         release {
             optimization { enable = true }
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")               // for trying it out, not for a store
+            signingConfig = signingConfigs.getByName(if (store) "store" else "debug")
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }                       // crash reports in the Play Console name the C++ functions
         }
     }
 
@@ -60,6 +77,9 @@ androidComponents {
         val share = tasks.register<ShareAssets>("share${variant.name.replaceFirstChar(Char::uppercase)}Assets") {
             from(shared.dir("themes")) { into("themes") }
             from(shared.dir("fonts")) { into("fonts"); include("*.ttf") }
+            from(shared.dir("fonts")) { into("licences"); include("OFL.txt") }
+            from(shared.file("../LICENSE")) { into("licences"); rename { "GPL-3.0.txt" } }
+            from(shared.file("../licenses/Apache-2.0.txt")) { into("licences") }
             into.set(layout.buildDirectory.dir("shared/${variant.name}"))
             into(into)
         }

@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -69,6 +71,7 @@ import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.sound.Engine
 import com.kairoscape.sloreba.sound.MOST_BASS_DB
 import com.kairoscape.sloreba.sound.PRESETS
 import com.kairoscape.sloreba.sound.Sound
@@ -252,12 +255,15 @@ private fun Controls(
                         )
                     }
                     Row(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp, bottom = if (pictured && !beside) 16.dp else 0.dp).height(48.dp).clip(RoundedCornerShape(50))
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp, bottom = if (pictured && !beside) 16.dp else 0.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(50))
+                            .background(if (sound == PRESETS[0].second) look.surface else look.chipOn)
+                            .border(1.dp, if (sound == PRESETS[0].second) look.line else look.chipOnEdge, RoundedCornerShape(50))
                             .clickable(role = Role.Button, onClickLabel = "Change the sound", onClick = onSound).padding(horizontal = 18.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {
-                        Line(Icon.Sliders, look.muted, 20.dp)
-                        Words(PRESETS.firstOrNull { it.second == sound }?.first ?: "My sound", size = 16)
+                        Line(Icon.Sliders, look.text, 20.dp)
+                        Words(if (sound == PRESETS[0].second) "Change the sound" else PRESETS.firstOrNull { it.second == sound }?.first ?: "My sound", size = 16)
+                        Line(Icon.Up, look.muted, 18.dp)
                     }
                 }
             }
@@ -271,6 +277,7 @@ fun SoundSheet() {
     val p by Sound.params.collectAsStateWithLifecycle()
     val look = LocalLook.current
     var more by rememberSaveable { mutableStateOf(p.pitch != 0f || !p.keepPitch || p.telephone) }
+    if (!Engine.works) Words("This phone can't change the sound. Songs play as they are.", Modifier.padding(start = EDGE, end = EDGE, top = 20.dp), 15, look.muted, lines = 3)
     Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = EDGE), Arrangement.spacedBy(8.dp)) {
         for ((name, preset) in PRESETS) Chip(name, p == preset, { Sound.set(preset) })
     }

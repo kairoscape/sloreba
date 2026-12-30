@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.LruCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -77,13 +78,11 @@ class Waves(private val context: Context) {
             if (most <= 0f) return null
             for (i in wave.indices) wave[i] /= most
             return wave
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: java.io.IOException) {
             return null
-        } catch (_: IllegalStateException) {
-            return null
-        } catch (_: IllegalArgumentException) {
-            return null
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {                      // decoders differ from phone to phone, and so do their complaints
             return null
         } finally {
             from.release()
