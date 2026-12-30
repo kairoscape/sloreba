@@ -105,7 +105,10 @@ class SoundProcessor(private val make: (Int) -> Engine? = Engine::of) : BaseAudi
 
     override fun onFlush(streamMetadata: StreamMetadata) {
         val format = inputAudioFormat
-        if (format == AudioFormat.NOT_SET) return
+        if (format == AudioFormat.NOT_SET) {     // surround sound: the engine rests, and its clock must not count this song
+            onReset()
+            return
+        }
         if (engine?.sampleRate != format.sampleRate) {
             engine?.release()
             engine = make(format.sampleRate)

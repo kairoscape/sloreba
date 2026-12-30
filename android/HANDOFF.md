@@ -32,8 +32,11 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
 - Saving songs, own themes, fast scrolling, seamless change between songs of different sample rates.
 - The upload key: the owner makes it with `./store.sh`. Test builds use the debug key, so a phone with one of them must
   delete it before it can install the app from Play. The name `com.kairoscape.sloreba` is final once it is there.
-- Tried on Android 16 and 17 only. Android 8 to 15: Android's own checker (`./gradlew lintRelease`) finds nothing. A phone
+- 1.0.0 was tried on an emulator with Android 17 only. For older ones Android's own checker (`./gradlew lintRelease`)
+  found nothing before the last changes. A phone
   with Android 9 is planned; there covers, pictures and the lock screen take other ways through the code.
+- The player does not come back by itself among the quick settings after a restart of the phone (headphones do bring it
+  back). For that the service would have to be a `MediaLibraryService`.
 - Favourites are kept by Android's number for a song. A song that is moved to another folder may lose its heart.
 - A release here must **not** be marked "latest": the computer version looks there for its own updates.
 

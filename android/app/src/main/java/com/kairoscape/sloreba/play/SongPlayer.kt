@@ -69,7 +69,7 @@ private class SongRenderer(
 @OptIn(UnstableApi::class)
 class Reserve(context: Context) : ForwardingAudioOutputProvider(
     AudioTrackAudioOutputProvider.Builder(context).setAudioTrackBufferSizeProvider { least, _, _, frame, rate, _, _ ->
-        maxOf(least, rate * frame * LARGE_MS / 1000)
+        maxOf(least.toLong(), minOf(rate.toLong() * frame * LARGE_MS / 1000, MOST)).toInt()
     }.build(),
 ) {
     @Volatile private var track: AudioTrack? = null
@@ -97,5 +97,6 @@ class Reserve(context: Context) : ForwardingAudioOutputProvider(
     private companion object {
         const val LARGE_MS = 1500
         const val SMALL_MS = 250
+        const val MOST = 512L * 1024                         // bytes: older phones have no more than 1 MB for this
     }
 }
