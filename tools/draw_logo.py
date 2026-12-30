@@ -1,4 +1,4 @@
-"""Draw the logo, a snail whose shell is the groove of a record, everywhere it is used:
+"""Draw the logo, a snail whose shell is the groove of a record around a play sign, everywhere it is used:
 assets/sloreba.svg, the Android launcher and notification icons, and the line the Android app draws it with.
 
 Run it after changing a shape here, then tools/make_icon.py for the Windows icon.
@@ -56,8 +56,17 @@ def place(d: str, k: float, dx: float, dy: float) -> str:
     return out
 
 
-def snail(turns=2.5, inner=9.0):
-    """Lines and dots, around the middle of the whole snail. Lines: (path, width)."""
+PLAY = (9.0, -12.0, 62.0, 17.0)    # the play sign: the middle of the space inside the shell, how far it reaches, its round corners
+
+
+def play(x: float, y: float, reach: float, corner: float) -> str:
+    """The triangle inside the round corners: a line as wide as `corner` around it makes them."""
+    r = reach - corner / 2
+    return f"M{x + r:.1f},{y:.1f}L{x - r / 2:.1f},{y - r * .87:.1f}L{x - r / 2:.1f},{y + r * .87:.1f}Z"
+
+
+def snail(turns=1.0, inner=88.0):
+    """Lines and dots, around the middle of the shell. Lines: (path, width)."""
     body = curve(shell(turns, inner)) + f"L108,{FLOOR}C172,{FLOOR} 180,84 178,4"
     tail = f"M0,{FLOOR}L-134,{FLOOR}"
     horns = "M178,4C176,-28 166,-46 156,-58M178,4C184,-28 200,-43 217,-50"
@@ -89,6 +98,7 @@ def svg():
   <rect x="34" y="34" width="444" height="444" rx="102" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="4"/>
   <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">{shapes}
   </g>
+  <path d="{place(play(*PLAY), k, dx, dy)}" fill="#fff" stroke="#fff" stroke-width="{PLAY[3] * k:.1f}" stroke-linejoin="round"/>
   <g fill="#fff">{eyes}
   </g>
 </svg>
@@ -109,6 +119,8 @@ def android(k: float, middle: float, dy: float, parts, thicker=1.0) -> str:
     out = "".join(
         f'    <path android:pathData="{place(d, k, dx, middle + dy)}" android:strokeColor="#fff"\n'
         f'        android:strokeWidth="{w * k * thicker:.2f}" android:strokeLineCap="round" android:strokeLineJoin="round" />\n' for d, w in lines)
+    out += (f'    <path android:pathData="{place(play(*PLAY), k, dx, middle + dy)}" android:fillColor="#fff"\n'
+            f'        android:strokeColor="#fff" android:strokeWidth="{PLAY[3] * k:.2f}" android:strokeLineJoin="round" />\n')
     for x, y, r in dots:
         r *= k * thicker
         out += f'    <path android:pathData="M{x * k + dx - r:.2f},{y * k + middle + dy:.2f}a{r:.2f},{r:.2f} 0,1 1,{2 * r:.2f} 0a{r:.2f},{r:.2f} 0,1 1,{-2 * r:.2f} 0" android:fillColor="#fff" />\n'
@@ -128,7 +140,7 @@ def launcher():
     # A round launcher shows a circle of 72, and 66 of it for sure.
     for name in ("ic_launcher_front.xml", "ic_launcher_mono.xml"):
         vector(name, android(.146, 54, -.6, snail()), 108)
-    vector("ic_playing.xml", android(.0565, 12, 0, snail(1.75, 14), 1.22), 24)
+    vector("ic_playing.xml", android(.0565, 12, 0, snail(), 1.12), 24)
 
 
 def kotlin():
@@ -140,6 +152,10 @@ internal const val SNAIL_FLOOR = {FLOOR:.0f}f
 internal const val SNAIL_MIDDLE = {MIDDLE[0]:.0f}f
 internal const val SNAIL_BODY = "{lines[0][0]}"
 internal const val SNAIL_HORNS = "{lines[2][0]}"
+internal const val SNAIL_PLAY = "{play(*PLAY)}"
+internal const val SNAIL_PLAY_CORNER = {PLAY[3]:.0f}f
+internal const val SNAIL_PLAY_X = {PLAY[0]:.0f}f
+internal const val SNAIL_PLAY_Y = {PLAY[1]:.0f}f
 ''')
 
 
