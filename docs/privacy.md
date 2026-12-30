@@ -10,14 +10,16 @@ and it does not ask Android for the permission to go online.
 - **Music and audio files:** to list and play your songs. They are only read, never changed or sent anywhere.
 - **Notifications:** to show the player among your notifications and on the lock screen. You can say no; the music
   plays all the same.
+- **A song you open from another app,** such as a file manager: to play it. Sloreba keeps no copy.
 - **A folder of pictures, only if you choose one:** to show them in the player for songs without a cover. Sloreba can
   read that one folder and no other. You can take the folder back in the settings at any time.
 
 ## What it keeps
 
-Your favourites, the last songs and where you stopped, the theme, the sound and the chosen folder are kept on your
+Your favourites, playlists, the last songs and where you stopped, the theme, the sound and the chosen folder are kept on your
 phone, in the app's own storage. Deleting the app deletes them. If Android's own backup is on, Google keeps a copy of
-the theme and the sound settings in your Google account; we never see it.
+the theme, the sound settings, and your favourites and playlists (the names of those songs, not the songs) in your
+Google account; we never see it.
 
 ## What others do
 

@@ -4,7 +4,22 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
-- Song list, search, favourites, folders, queue, sleep timer, lock screen, headphone buttons, all ten themes.
+- Song list with covers, search, sleep timer, lock screen, headphone buttons, all ten themes.
+- Favourites and playlists (`library/Lists.kt`, in `files/lists.json`): each song by Android's number and by its name.
+  When the list is read the numbers are put right (`Kept.healed`), so a moved song or a new phone loses nothing.
+- Places (`Place.kt`): all, favourites, newest, playlists, artists, albums, folders, each with its order.
+- What is up next (`QueueSheet`), rows that can be dragged (`ui/Reorder.kt`), a fast scroller (`ui/Rail.kt`).
+- Own sounds (`Sound.mine`), kept with the sound settings.
+- The service is a `MediaLibraryService`: Android offers to go on after a restart. It has no list to look through, and
+  turns away other apps (`onConnect`), so none can learn which songs there are. Android 8 doesn't say who asks: such a
+  caller may use the buttons and nothing else.
+- A widget (`play/Widget.kt`), a heart on the lock screen, "open with" for songs (`content:` addresses only).
+- Motion (`ui/Motion.kt`): `slow()` takes longer the slower the song plays; a new title comes with echoes, the play
+  button sends out rings. Android's "remove animations" turns all of it off.
+- Without a picture the player is in the middle of the screen; so are short lists.
+- Phones that close apps to save power: `play/Cut.kt` notices at the next start and says where to change it, at most
+  every two weeks.
+- The logo is drawn by `tools/draw_logo.py`, for the computer too.
 - The player rests: six seconds after the last touch only the song is there, its cover or without one its shape, in
   front of the moving theme. A tap brings the controls back; the sliders are behind one button that names the sound.
   It stays awake while paused, under an open sheet and for screen readers.
@@ -20,7 +35,8 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
   the C++ engine songs play as they are; after three bad starts in a row the queue, the theme and the pictures are
   forgotten (`Start.kt`); if Android closes the player, the app connects to it again; "play" on headphones wakes the app
   only if there is something to go on with (`play/HeadphoneButton.kt`), because Android closes it by force otherwise.
-- Only the theme and the sound go into Android's backup: songs and folders have other numbers on another phone.
+- Android's backup has the theme, the sounds, favourites and playlists. The queue and the picture folder stay out: their
+  numbers mean something else on another phone.
 - Once all music was distorted: `SoundProcessor` handed the player its whole buffer instead of only the new sound, so
   half of what was heard was left over from before. Fixed;
   `SoundProcessorTest` fails without the fix (3 s of song became 6 s of sound).
@@ -29,15 +45,13 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
 - An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
 - What the drifting picture costs in battery: not measured. In themes that stand still it is the only thing that moves.
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
-- Saving songs, own themes, fast scrolling, seamless change between songs of different sample rates.
+- Saving songs, own themes, lyrics, changing a song's details, fading from one song into the next, Android Auto (Google
+  checks car apps separately), seamless change between songs of different sample rates.
 - The upload key: the owner makes it with `./store.sh`. Test builds use the debug key, so a phone with one of them must
   delete it before it can install the app from Play. The name `com.kairoscape.sloreba` is final once it is there.
 - 1.0.0 was tried on an emulator with Android 17 only. For older ones Android's own checker (`./gradlew lintRelease`)
   found nothing before the last changes. A phone
   with Android 9 is planned; there covers, pictures and the lock screen take other ways through the code.
-- The player does not come back by itself among the quick settings after a restart of the phone (headphones do bring it
-  back). For that the service would have to be a `MediaLibraryService`.
-- Favourites are kept by Android's number for a song. A song that is moved to another folder may lose its heart.
 - A release here must **not** be marked "latest": the computer version looks there for its own updates.
 
 ## Tests

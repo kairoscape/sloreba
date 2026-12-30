@@ -3,6 +3,12 @@
 ## Android 1.0.0 (not released yet)
 
 - **The first Sloreba for the Play Store.**
+- **A new logo:** a snail whose shell is the groove of a record. Sometimes you need moments to slow down.
+- **Your own playlists,** and artists, albums, sorting, and what is up next, all in the order you like.
+- **Your own sounds:** give a mix a name and keep it.
+- **On the lock screen, in the notification and on the home screen:** a heart, a widget, and Android offers to go on
+  with your song after a restart.
+- **Everything in the middle,** and it moves as slowly as the song plays, with an echo.
 - **The cover is part of the player:** it melts into the theme, behind the rain and snow.
 - **Your own pictures** for songs without a cover.
 - **Easier to find:** a real button for the sound, and an arrow where the player opens.
@@ -10,6 +16,8 @@
 - **When something goes wrong,** it says so and goes on: with broken songs, and when the app couldn't start.
 
 ## Unreleased
+
+- **A new logo:** a snail whose shell is the groove of a record.
 
 Linux catches up with Windows. Made and measured on Ubuntu 26.04.
 

@@ -2,12 +2,13 @@ package com.kairoscape.sloreba.library
 
 import android.content.ContentUris
 import android.content.Context
+import android.icu.text.Collator
+import android.icu.text.RuleBasedCollator
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore.Audio.Media
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import java.text.Collator
 import java.text.Normalizer
 
 data class Song(
@@ -31,6 +32,7 @@ data class Song(
 fun readSongs(context: Context): List<Song> {
     val songs = findSongs(context)
     val names = Collator.getInstance()
+    (names as? RuleBasedCollator)?.numericCollation = true          // "Track 2" before "Track 10"
     val keys = songs.associateWith { names.getCollationKey(it.title) }
     return songs.sortedBy { keys.getValue(it) }
 }
