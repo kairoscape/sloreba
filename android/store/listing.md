@@ -45,7 +45,7 @@
 ## Pictures (`pictures/`)
 
 - `icon-512.png`: app icon
-- `feature-A.png` or `feature-B.png`: feature graphic; choose one
+- `feature-B.png`: feature graphic (`feature-A.png` is a plain black one to go with the icon)
 - `1-slowed.png` to `6-songs.png`: phone screenshots, in this order
 
-They show the real app with made-up songs and pictures drawn for it, so nobody else's rights are in them.
+They show the real app with made-up songs. The pictures in it are our own renders, so nobody else's rights are in them.

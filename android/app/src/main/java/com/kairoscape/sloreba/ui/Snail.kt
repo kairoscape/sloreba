@@ -22,13 +22,14 @@ import androidx.compose.ui.graphics.vector.PathParser
 private const val WIDE = 384f                    // from the end of the tail to the eye
 private const val HIGH = 296f
 
-/** The logo, in one slow line: from the middle of the shell outwards, along the foot and up to the horns. */
+/** The logo: the play sign, and then one slow line around it, along the foot and up to the horns. */
 @Composable
 fun Snail(modifier: Modifier, color: Color = LocalLook.current.text) {
     val done = remember { Animatable(0f) }
     LaunchedEffect(Unit) { done.animateTo(1f, tween(2600, 150, FastOutSlowInEasing)) }
     val body = remember { PathParser().parsePathString(SNAIL_BODY).toPath() }
     val horns = remember { PathParser().parsePathString(SNAIL_HORNS).toPath() }
+    val play = remember { PathParser().parsePathString(SNAIL_PLAY).toPath() }
     val measure = remember { PathMeasure().apply { setPath(body, false) } }
     val part = remember { Path() }
     Canvas(modifier) {
@@ -36,6 +37,11 @@ fun Snail(modifier: Modifier, color: Color = LocalLook.current.text) {
         val t = done.value
         translate(size.width / 2 + SNAIL_MIDDLE * k, size.height / 2) {
             scale(k, Offset.Zero) {
+                val sign = (t / .3f).coerceAtMost(1f)
+                scale(.7f + .3f * sign, Offset(SNAIL_PLAY_X, SNAIL_PLAY_Y)) {
+                    drawPath(play, color.copy(alpha = color.alpha * sign))
+                    drawPath(play, color.copy(alpha = color.alpha * sign), style = Stroke(SNAIL_PLAY_CORNER, join = StrokeJoin.Round))
+                }
                 part.reset()
                 measure.getSegment(0f, measure.length * (t / .85f).coerceAtMost(1f), part, true)
                 drawPath(part, color, style = Stroke(30f, cap = StrokeCap.Round, join = StrokeJoin.Round))
