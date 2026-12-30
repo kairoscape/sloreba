@@ -2,6 +2,17 @@
 
 Checked against Google's help pages on 30 December 2026. The rules change: if the Play Console says something else, it is right.
 
+## Where it stands (30 December 2026)
+
+Done in the Play Console: the app, its texts and pictures (draft), every declaration but one, category and contact.
+1.0.0 (version code 1) is in **internal testing**, for the owner only. Nothing has been sent to Google for review.
+
+Still open:
+- Store listing, step 2: Google asks whether pictures are to be labelled as made or edited with AI. Then *Save*.
+- Foreground service: needs a link to the video (`background-playback.mp4`, unlisted on YouTube).
+- Then the closed test: all countries, at least 12 testers for 14 days.
+- *Automatic protection* is on, Google's default for new apps.
+
 ## 1. Before the upload
 
 1. The privacy policy must be online: `docs/privacy.md` has to be on the `main` branch. Open

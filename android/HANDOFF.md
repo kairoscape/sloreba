@@ -47,8 +47,9 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, lyrics, changing a song's details, fading from one song into the next, Android Auto (Google
   checks car apps separately), seamless change between songs of different sample rates.
-- The upload key: the owner makes it with `./store.sh`. Test builds use the debug key, so a phone with one of them must
-  delete it before it can install the app from Play. The name `com.kairoscape.sloreba` is final once it is there.
+- Google Play: 1.0.0 (version code 1) is in internal testing, so the next upload needs version code 2 and the name
+  `com.kairoscape.sloreba` is final. What is still open is at the top of `store/play-console.md`.
+- Test builds use the debug key, so a phone with one of them must delete it before it can install the app from Play.
 - 1.0.0 was tried on emulators with Android 17 and 8.0 (permission, list, player, notification, headphone button and
   widget all work on both), and opens on a phone with Android 16. Not tried: 9 to 15. Emulators with Android 8 need
   `hw.mainKeys=no`, or Android's own System UI falls over.
