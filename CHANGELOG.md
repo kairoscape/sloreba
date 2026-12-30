@@ -3,7 +3,7 @@
 ## Android 1.0.0 (not released yet)
 
 - **The first Sloreba for the Play Store.**
-- **A new logo:** a snail whose shell is the groove of a record around a play sign. Sometimes you need moments to slow down.
+- **A new logo:** a snail whose shell is the groove of a record around a play sign. Some moments need a slower song.
 - **Your own playlists,** and artists, albums, sorting, and what is up next, all in the order you like.
 - **Your own sounds:** give a mix a name and keep it.
 - **On the lock screen, in the notification and on the home screen:** a heart, a widget, and Android offers to go on

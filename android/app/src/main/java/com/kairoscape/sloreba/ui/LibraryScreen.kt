@@ -139,7 +139,7 @@ fun LibraryScreen(model: AppModel, allowed: Boolean, covered: Boolean, list: Laz
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !allowed -> Message(
-                    "Sometimes you need moments to slow down", "Sloreba plays the songs on this phone, slowed. For that it needs to see them.", "Show my songs", true, asks::allow,
+                    "Some moments need a slower song", "Sloreba plays the songs on this phone, slowed. For that it needs to see them.", "Show my songs", true, asks::allow,
                 )
                 songs == null -> Unit
                 shown.isEmpty() && songs!!.isNotEmpty() && place == Place.All && search == null -> Unit          // still being put in order

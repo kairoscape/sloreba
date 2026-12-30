@@ -2,15 +2,15 @@
 
 **App name** (30 letters at most)
 
-    Sloreba: Slowed + Reverb
+    Sloreba: Slowed Reverb + Bass
 
 **Short description** (80 at most)
 
-    Moments to slow down: your own songs, slowed, with reverb and bass. Offline.
+    Some moments need a slower song. Your own music, slowed, with reverb. Offline.
 
 **Full description** (4000 at most)
 
-    Sometimes you need moments to slow down. Sloreba plays the music that is already on your phone, slowed, with reverb and bass, and changes how it sounds while it plays.
+    Some moments need a slower song. Sloreba plays the music that is already on your phone, slowed, with reverb and bass, and changes how it sounds while it plays.
 
     CHANGE THE SOUND
     Pick a ready-made one: Slowed + Reverb, Deep Slowed, Nightcore, 8D Slowed or Underwater. Or set speed, reverb, bass and pitch yourself. You hear it at once, and every song after it sounds the same way. Give a sound you like a name, and keep it.
