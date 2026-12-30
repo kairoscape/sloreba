@@ -12,7 +12,7 @@ import java.text.Normalizer
 
 data class Song(
     val id: Long, val title: String, val artist: String, val album: String,
-    val folder: String, val folderName: String, val seconds: Float, val added: Long,
+    val folder: String, val folderName: String, val seconds: Float, val added: Long, val track: Int = 0,
 ) {
     val uri: Uri get() = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)
     /** What a search looks in. */
@@ -39,7 +39,7 @@ fun readSongs(context: Context): List<Song> {
 fun findSongs(context: Context): List<Song> {
     val paths = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     @Suppress("DEPRECATION") val place = if (paths) Media.RELATIVE_PATH else Media.DATA
-    val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.DATE_ADDED, place)
+    val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.DATE_ADDED, place, Media.TRACK)
     val songs = ArrayList<Song>()
     context.contentResolver.query(Media.EXTERNAL_CONTENT_URI, columns, "${Media.IS_MUSIC} != 0", null, null)?.use { c ->
         while (c.moveToNext()) {
@@ -47,7 +47,7 @@ fun findSongs(context: Context): List<Song> {
             val folder = (if (paths) path else path.substringBeforeLast('/', "")).trimEnd('/')
             songs += Song(
                 c.getLong(0), c.getString(1).orEmpty().trim().ifEmpty { "Untitled" }, known(c.getString(2)), known(c.getString(3)),
-                folder, folder.substringAfterLast('/').ifEmpty { "Phone" }, c.getLong(4).coerceAtLeast(0) / 1000f, c.getLong(5),   // a broken file can be less than nothing long
+                folder, folder.substringAfterLast('/').ifEmpty { "Phone" }, c.getLong(4).coerceAtLeast(0) / 1000f, c.getLong(5), c.getInt(7),   // a broken file can be less than nothing long
             )
         }
     }

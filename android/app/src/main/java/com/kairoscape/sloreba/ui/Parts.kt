@@ -1,10 +1,10 @@
 package com.kairoscape.sloreba.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -264,7 +263,7 @@ fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, 
     val move by rememberUpdatedState(onMove)
     val done by rememberUpdatedState(onDone)
     val grown = remember { Animatable(if (wave == null) 0f else 1f) }        // the shape grows out of the line once it is known
-    LaunchedEffect(wave == null) { if (wave == null) grown.snapTo(0f) else grown.animateTo(1f, tween(450)) }
+    LaunchedEffect(wave == null) { if (wave == null) grown.snapTo(0f) else grown.animateTo(1f, slow(1200)) }
     Box(
         modifier.sideways({ move(it) }, { done() }, 0.dp).semantics { contentDescription = "Song position" }.drawWithCache {
             val w = size.width

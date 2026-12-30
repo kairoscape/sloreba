@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.C
@@ -17,16 +18,24 @@ import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.kairoscape.sloreba.MainActivity
 import com.kairoscape.sloreba.R
+import com.kairoscape.sloreba.library.Entry
+import com.kairoscape.sloreba.library.Lists
+import com.kairoscape.sloreba.library.coverOf
 import com.kairoscape.sloreba.sound.Sound
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -43,13 +52,13 @@ import kotlinx.coroutines.withContext
 /** Plays in the background: with the screen off, from the lock screen, from headphones. */
 @kotlin.OptIn(FlowPreview::class)
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: Player
     private lateinit var memory: Memory
     private lateinit var covers: Covers
     private lateinit var before: Deferred<MediaItemsWithStartPosition?>        // read once at the start, for whoever asks first
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,8 +75,15 @@ class PlaybackService : MediaSessionService() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, outside).setSessionActivity(open).setCallback(callback)
-            .setBitmapLoader(CacheBitmapLoader(covers)).build()
+        session = MediaLibrarySession.Builder(this, outside, callback).setSessionActivity(open)
+            .setBitmapLoader(CacheBitmapLoader(covers)).setMediaButtonPreferences(heart()).build()
+        Lists.load(this)
+        setListener(object : Listener {
+            // Android lets nothing start in the background just now. A tap in the app does.
+            override fun onForegroundServiceStartNotAllowedException() {
+                Trouble.now.value = "Android stopped the music. Tap play to go on."
+            }
+        })
         // Android files the player's own channel under the quiet ones, which some phones hide. This one makes no sound either.
         getSystemService(NotificationManager::class.java).run {
             createNotificationChannel(
@@ -87,6 +103,8 @@ class PlaybackService : MediaSessionService() {
         scope.launch { Sound.params.map { it.speed }.distinctUntilChanged().drop(1).collect { outside.speedChanged() } }
         scope.launch { Sound.params.drop(1).debounce(600).collect { Sound.save(this@PlaybackService) } }
         scope.launch { Watching.now.collect { reserve.watched(it) } }
+        scope.launch { Watching.allowed.drop(1).collect { triggerNotificationUpdate() } }
+        scope.launch { Lists.hearts.drop(1).collect { session?.setMediaButtonPreferences(heart()) } }
         scope.launch {
             Sleep.minutes.collectLatest { minutes ->
                 if (minutes == 0) return@collectLatest
@@ -111,12 +129,54 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
-    private val callback = object : MediaSession.Callback {
+    /** The heart beside the buttons on the lock screen and in the notification. */
+    private fun heart(): List<CommandButton> {
+        val id = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return emptyList()
+        val on = id in Lists.hearts.value
+        return listOf(
+            CommandButton.Builder(if (on) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                .setCustomIconResId(if (on) R.drawable.heart_full else R.drawable.heart)
+                .setDisplayName(getString(if (on) R.string.unlove else R.string.love)).setSessionCommand(HEART).build(),
+        )
+    }
+
+    /** The app itself, and what belongs to Android: the lock screen, headphones, a watch. */
+    private fun ours(who: MediaSession.ControllerInfo) = who.packageName == packageName || who.isTrusted
+
+    /** Android 8 doesn't say who it is: its own lock screen comes like this too, but so could others. */
+    private fun unknown(who: MediaSession.ControllerInfo) = who.packageName == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME
+
+    // Any app on the phone may knock here. Without a list to look through, none learns which songs there are.
+    private val callback = object : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (!ours(controller)) {
+                return if (unknown(controller)) MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build() else MediaSession.ConnectionResult.reject()
+            }
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).setAvailableSessionCommands(
+                MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(HEART).build(),
+            ).build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val item = player.currentMediaItem
+            val id = item?.mediaId?.toLongOrNull()
+            if (customCommand != HEART || id == null) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            Lists.heart(this@PlaybackService, Entry(id, ""))  // its name is added when the app reads the songs
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         // On the way here from a screen, an item loses its address.
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = Futures.immediateFuture(
-            mediaItems.mapNotNull { item -> item.mediaId.toLongOrNull()?.let { item.buildUpon().setUri(address(it)).build() } },
+            mediaItems.mapNotNull { item ->
+                val file = item.requestMetadata.mediaUri         // opened with the app: only the app itself may say so
+                val at = item.mediaId.toLongOrNull()?.let(::address)
+                    ?: file?.takeIf { controller.packageName == packageName && it.scheme == "content" } ?: return@mapNotNull null
+                item.buildUpon().setUri(at).build()
+            },
         )
 
         override fun onPlaybackResumption(
@@ -140,12 +200,19 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !timeline.isEmpty) memory.saveSongs(player)
         }
 
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_TIMELINE_CHANGED)) widget()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = Cut.playing(this@PlaybackService, playWhenReady)
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) failures = 0 else if (player.mediaItemCount > 0) memory.savePlace(player)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (mediaItem != null) memory.savePlace(player)
+            session?.setMediaButtonPreferences(heart())
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = memory.savePlace(player)
@@ -161,6 +228,22 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private var drawing: Job? = null
+
+    /** The widget, if there is one. A moment later: a new song comes with several changes at once. */
+    private fun widget() {
+        drawing?.cancel()
+        drawing = scope.launch {
+            delay(120)
+            if (!Widget.there(this@PlaybackService)) return@launch
+            val item = player.currentMediaItem ?: return@launch
+            val about = item.mediaMetadata
+            val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE
+            val cover = item.localConfiguration?.uri?.let { withContext(Dispatchers.IO) { coverOf(this@PlaybackService, it, 144) } }
+            Widget.show(this@PlaybackService, about.title?.toString().orEmpty(), about.artist?.toString().orEmpty(), playing, cover)
+        }
+    }
+
     /** The app was swiped away: that closes it, music and all. Going to another app does not. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         pauseAllPlayersAndStopSelf()
@@ -168,6 +251,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         if (player.mediaItemCount > 0) memory.savePlace(player)
+        Cut.playing(this, false)
+        if (Widget.there(this)) Widget.show(this, memory.title, memory.artist, false, null)
         Sound.save(this)
         scope.cancel()
         session?.release()
@@ -179,5 +264,6 @@ class PlaybackService : MediaSessionService() {
 
     private companion object {
         const val CHANNEL = "playing"
+        val HEART = SessionCommand("heart", Bundle.EMPTY)
     }
 }

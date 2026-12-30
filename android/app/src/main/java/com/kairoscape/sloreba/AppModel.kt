@@ -2,6 +2,7 @@ package com.kairoscape.sloreba
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -9,14 +10,19 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.edit
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.core.content.ContextCompat
 import com.google.common.util.concurrent.ListenableFuture
-import com.kairoscape.sloreba.library.Favourites
+import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.library.entry
 import com.kairoscape.sloreba.library.Waves
 import com.kairoscape.sloreba.library.plain
 import com.kairoscape.sloreba.library.readSongs
@@ -38,22 +44,6 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 
-/** Where songs are looked at: all of them, those with a heart, the newest, or one folder. */
-sealed interface Place {
-    data object All : Place
-    data object Favourite : Place
-    data object Newest : Place
-    data class Folder(val path: String, val name: String) : Place
-
-    val title: String
-        get() = when (this) {
-            All -> "All songs"
-            Favourite -> "Favourites"
-            Newest -> "Newest"
-            is Folder -> name
-        }
-}
-
 /** What the player is doing. The place in the song is asked for when it is drawn. */
 data class Now(
     val id: Long = 0, val title: String = "", val artist: String = "", val seconds: Float = 0f,
@@ -69,17 +59,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val now = MutableStateFlow<Now?>(null)                   // null: nothing chosen yet
     val open = MutableStateFlow(false)                       // the player, over the list
 
+    private val order = app.getSharedPreferences("list", Context.MODE_PRIVATE)
+    val sort = MutableStateFlow(Sort.entries.firstOrNull { it.name == order.getString("sort", null) } ?: Sort.Name)
+
     /** The songs on the screen, in order. */
-    val shown: StateFlow<List<Song>> = combine(songs, place, search, Favourites.ids) { all, place, search, hearts ->
-        val here = when (place) {
-            Place.All -> all.orEmpty()
-            Place.Favourite -> all.orEmpty().filter { it.id in hearts }
-            Place.Newest -> all.orEmpty().sortedByDescending { it.added }.take(100)
-            is Place.Folder -> all.orEmpty().filter { it.folder == place.path }
-        }
+    val shown: StateFlow<List<Song>> = combine(songs, place, search, Lists.kept, sort) { all, place, search, kept, sort ->
+        val here = place.songs(all.orEmpty(), kept, sort)
         val words = plain(search.orEmpty()).split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty()) here else here.filter { s -> words.all { it in s.words } }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun sort(by: Sort) {
+        sort.value = by
+        order.edit { putString("sort", by.name) }
+    }
 
     private var player: MediaController? = null
     private var queue: List<Long> = emptyList()              // what was given to the player last
@@ -87,7 +80,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     init {
         Sound.load(app)
-        Favourites.load(app)
+        Lists.load(app)
         Pictures.load(app)
         connect()
     }
@@ -128,7 +121,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             player = p
             queue = emptyList()
             p.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = look(player)
+                override fun onEvents(player: Player, events: Player.Events) {
+                    look(player)
+                    if (lookingAtQueue && events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) queued.value = queueOf(player)
+                }
             })
             look(p)
             wanted?.invoke(p)
@@ -151,6 +147,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun look(p: Player) {
         val item = p.currentMediaItem
+        index.value = p.currentMediaItemIndex
         if (item == null) {
             now.value = null
             return
@@ -184,7 +181,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             delay(wait)
             songs.value = withContext(Dispatchers.IO) {
                 try {
-                    readSongs(getApplication())
+                    readSongs(getApplication()).also { Lists.heal(getApplication(), it) }
                 } catch (_: SecurityException) {
                     null
                 } catch (_: RuntimeException) {              // Android's own list is broken or busy: keep what there was
@@ -206,6 +203,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         p.prepare()
         p.play()
+    }
+
+    /** All of these, by chance. */
+    fun shuffled(list: List<Song>) = ask { p ->
+        if (list.isEmpty()) return@ask
+        queue = list.map { it.id }
+        p.shuffleModeEnabled = true
+        p.setMediaItems(list.map(Song::item), list.indices.random(), 0)
+        p.prepare()
+        p.play()
+    }
+
+    /** A file from another app. It is played, and not kept. */
+    fun open(file: Uri, name: String) = ask { p ->
+        queue = emptyList()
+        p.setMediaItem(
+            MediaItem.Builder().setMediaId("file").setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(file).build())
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(name).setIsPlayable(true).setIsBrowsable(false).build()).build(),
+        )
+        p.prepare()
+        p.play()
+        open.value = true
     }
 
     fun next(song: Song) = add(song, (player?.currentMediaItemIndex ?: -1) + 1)
@@ -254,6 +273,50 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- what comes next --------------------------------------------------------------------
+    /** at: where the player has it. */
+    data class Queued(val at: Int, val id: Long, val title: String, val artist: String)
+
+    /** In the order they are played in; null while nobody looks. */
+    val queued = MutableStateFlow<List<Queued>?>(null)
+    private var lookingAtQueue = false
+
+    fun lookAtQueue(yes: Boolean) {
+        lookingAtQueue = yes
+        queued.value = if (yes) player?.let(::queueOf) else null
+    }
+
+    private fun queueOf(p: Player): List<Queued> {
+        val all = p.currentTimeline
+        val list = ArrayList<Queued>(all.windowCount)
+        var at = all.getFirstWindowIndex(p.shuffleModeEnabled)
+        while (at != C.INDEX_UNSET && list.size < all.windowCount) {
+            val item = p.getMediaItemAt(at)
+            list += Queued(at, item.mediaId.toLongOrNull() ?: 0, item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty())
+            at = all.getNextWindowIndex(at, Player.REPEAT_MODE_OFF, p.shuffleModeEnabled)
+        }
+        return list
+    }
+
+    /** Where in the queue the player is. */
+    val index = MutableStateFlow(0)
+
+    fun jump(at: Int) = ask { p ->
+        p.seekTo(at, 0)
+        p.prepare()
+        p.play()
+    }
+
+    fun moveQueued(from: Int, to: Int) = ask { p ->
+        queue = emptyList()
+        p.moveMediaItem(from, to)
+    }
+
+    fun removeQueued(at: Int) = ask { p ->
+        queue = emptyList()
+        p.removeMediaItem(at)
+    }
+
     // --- pictures ---------------------------------------------------------------------------
     /** Look what is in the folder of pictures. */
     fun look() {
@@ -265,7 +328,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         look()
     }
 
-    fun heart(id: Long) = Favourites.toggle(getApplication(), id)
+    // --- the owner's lists --------------------------------------------------------------------
+    fun heart(song: Song) = Lists.heart(getApplication(), song.entry)
+    fun heart(id: Long) = songs.value?.firstOrNull { it.id == id }?.let(::heart)
+    fun create(name: String, songs: List<Song>): Long = Lists.create(getApplication(), name, songs)
+    fun rename(key: Long, name: String) = Lists.rename(getApplication(), key, name)
+    fun addTo(key: Long, songs: List<Song>) = Lists.add(getApplication(), key, songs)
+    fun removeFrom(key: Long, song: Song) = Lists.remove(getApplication(), key, song.id)
+    fun moveIn(key: Long, song: Song, to: Song) = Lists.move(getApplication(), key, song.id, to.id)
+
+    fun delete(key: Long) {
+        if (place.value == Place.List(key)) place.value = Place.All
+        Lists.delete(getApplication(), key)
+    }
 
     override fun onCleared() {
         closed = true

@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">Sloreba</string>
     <string name="playing">Now playing</string>
+    <string name="widget">What plays, and its buttons</string>
+    <string name="nothing_yet">Tap to choose a song</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next song</string>
+    <string name="back">Previous song</string>
+    <string name="love">Add to favourites</string>
+    <string name="unlove">Remove from favourites</string>
 </resources>

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. Songs and folders are known by numbers that mean something else on another phone. -->
+<!-- Android 11 and older. The queue and the folder of pictures are known by numbers that mean something else on another phone. -->
 <full-backup-content>
     <include domain="sharedpref" path="look.xml" />
     <include domain="sharedpref" path="sound.xml" />
+    <include domain="file" path="lists.json" />
 </full-backup-content>

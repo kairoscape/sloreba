@@ -11,7 +11,6 @@ import android.graphics.PorterDuff
 import android.graphics.Shader
 import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,13 +44,13 @@ import com.kairoscape.sloreba.library.Pictures
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.coverOf
 import com.kairoscape.sloreba.library.pictureFor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val ANOTHER_S = 60                 // seconds until the next picture, if they change by themselves
 private const val STEPS = 32                       // of the curve along which it dissolves
@@ -162,11 +161,11 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
     val quiet = show.quiet && show.alone != Offset.Unspecified
     val words = if (quiet) show.alone else show.controls
     if (words == Offset.Unspecified) return
-    val ms = if (quiet) 900 else 380
-    val x by animateFloatAsState(words.x, tween(ms), label = "x")
-    val y by animateFloatAsState(words.y, tween(ms), label = "y")
-    val rest by animateFloatAsState(if (quiet) 1f else 0f, tween(ms), label = "rest")
-    val whole by animateFloatAsState(if (quiet && !art.own) 1f else 0f, tween(ms), label = "whole")
+    val ms = if (quiet) 1200 else 520
+    val x by animateFloatAsState(words.x, slow(ms), label = "x")
+    val y by animateFloatAsState(words.y, slow(ms), label = "y")
+    val rest by animateFloatAsState(if (quiet) 1f else 0f, slow(ms), label = "rest")
+    val whole by animateFloatAsState(if (quiet && !art.own) 1f else 0f, slow(ms), label = "whole")
     val behind = remember(art, look) {
         fun k(contrast: Float) = share(look.muted.luminance(), look.canvasLow.luminance(), if (look.isLight) art.darkest else art.brightest, contrast)
         // Icons, words, and all the rest: a white picture would dazzle in the dark.

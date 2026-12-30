@@ -9,7 +9,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -59,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,14 +69,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
-import com.kairoscape.sloreba.library.Favourites
+import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.sound.Engine
 import com.kairoscape.sloreba.sound.MOST_BASS_DB
 import com.kairoscape.sloreba.sound.PRESETS
 import com.kairoscape.sloreba.sound.Sound
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val EDGE = 24.dp                          // left and right of everything
 private val REST = 354.dp                        // what everything but the picture needs
@@ -88,7 +88,7 @@ private const val QUIET_MS = 6000L               // so long after the last touch
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit) {
+fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (Song) -> Unit) {
     val now by model.now.collectAsStateWithLifecycle()
     BackHandler(!covered) { model.open.value = false }
     val at = now ?: return
@@ -133,11 +133,11 @@ fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolea
     ) {
         AnimatedContent(
             quiet, label = "quiet",
-            transitionSpec = { if (targetState) fadeIn(tween(700, 200)) togetherWith fadeOut(tween(500)) else fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
+            transitionSpec = { if (targetState) fadeIn(slow(1100, 200)) togetherWith fadeOut(slow(900)) else fadeIn(slow(420)) togetherWith fadeOut(slow(260)) },
         ) { still ->
-            val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 800 else 320)
+            val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 1100 else 480)
             if (still) SongAlone(stage, show, at, pictured, wave, { part.floatValue }) { show.quiet = false }
-            else Controls(stage, show, model, at, pictured, wave, part, onSound, onSettings)
+            else Controls(stage, show, model, at, pictured, wave, part, onSound, onSettings, onQueue, song?.let { s -> { onSong(s) } })
         }
     }
 }
@@ -159,7 +159,7 @@ private fun HideStatusBar(hide: Boolean) {
 private class Stage(private val shared: SharedTransitionScope, private val side: AnimatedVisibilityScope, private val ms: Int) {
     @Composable
     fun glide(name: String): Modifier = with(shared) {
-        Modifier.sharedElement(rememberSharedContentState(name), side, boundsTransform = { _, _ -> tween(ms) })
+        Modifier.sharedElement(rememberSharedContentState(name), side, boundsTransform = { _, _ -> slow(ms) })
     }
 }
 
@@ -180,8 +180,8 @@ private fun SongAlone(stage: Stage, show: Show, now: Now, pictured: Boolean, wav
         ) {
             if (!pictured) Waveform(wave, part, {}, {}, stage.glide("wave").fillMaxWidth().height(high), needle = false)
             Column(Modifier.fillMaxWidth().wordsAt { show.alone = it }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Words(now.title, Modifier.padding(top = if (pictured) 0.dp else 28.dp).then(stage.glide("title")), 24, lines = 2, align = TextAlign.Center)
-                Words(now.artist, Modifier.padding(top = 2.dp).then(stage.glide("artist")), 16, look.muted, align = TextAlign.Center)
+                Echoing(now.id, Modifier.padding(top = if (pictured) 0.dp else 28.dp).then(stage.glide("title"))) { Words(now.title, size = 24, lines = 2, align = TextAlign.Center) }
+                Echoing(now.id, Modifier.padding(top = 2.dp).then(stage.glide("artist"))) { Words(now.artist, size = 16, color = look.muted, align = TextAlign.Center) }
             }
             if (pictured) Canvas(Modifier.padding(top = 22.dp).then(stage.glide("wave")).fillMaxWidth().height(2.dp)) {
                 drawRect(look.off)
@@ -195,18 +195,17 @@ private fun SongAlone(stage: Stage, show: Show, now: Now, pictured: Boolean, wav
 @Composable
 private fun Controls(
     stage: Stage, show: Show, model: AppModel, now: Now, pictured: Boolean, wave: FloatArray?, part: MutableFloatState,
-    onSound: () -> Unit, onSettings: () -> Unit,
+    onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (() -> Unit)?,
 ) {
     val look = LocalLook.current
     val sound by Sound.params.collectAsStateWithLifecycle()
-    val hearts by Favourites.ids.collectAsStateWithLifecycle()
+    val hearts by Lists.hearts.collectAsStateWithLifecycle()
+    val mine by Sound.mine.collectAsStateWithLifecycle()
     var held by remember(now.id) { mutableStateOf<Float?>(null) }        // where a finger holds the needle
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            IconButton(Icon.Down, "Back to the songs", { model.open.value = false }, line = 28.dp)
-            IconButton(Icon.Settings, "Theme and sleep timer", onSettings)
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Without a picture everything is in the middle of the screen, so there is as much room below as the buttons take above.
+        val even = !pictured && maxHeight > maxWidth
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = 56.dp, bottom = if (even) 56.dp else 0.dp)) {
             val high = maxHeight
             val beside = maxWidth > high && pictured                    // the phone lies on its side
             val room = if (beside) (high - EDGE).coerceAtMost(420.dp) else minOf(high - REST, maxWidth - EDGE * 2).coerceIn(130.dp, 420.dp)
@@ -216,11 +215,12 @@ private fun Controls(
                     if (pictured && !beside) Spacer(Modifier.height((high - REST).coerceAtLeast(130.dp)))      // the picture is seen here
                     Row(Modifier.wordsAt { show.controls = it }, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Words(now.title, stage.glide("title"), 24)
-                            Words(now.artist, stage.glide("artist"), 16, look.muted)
+                            Echoing(now.id, stage.glide("title")) { Words(now.title, size = 24) }
+                            Echoing(now.id, stage.glide("artist")) { Words(now.artist, size = 16, color = look.muted) }
                         }
                         val loved = now.id in hearts
-                        IconButton(Icon.Heart, if (loved) "Remove from favourites" else "Add to favourites", { model.heart(now.id) }, Modifier.offset(x = 12.dp), loved, true)
+                        if (now.id > 0) IconButton(Icon.Heart, if (loved) "Remove from favourites" else "Add to favourites", { model.heart(now.id) }, Modifier.offset(x = if (onSong != null) 8.dp else 12.dp), loved, true)
+                        if (onSong != null) IconButton(Icon.More, "More", onSong, Modifier.offset(x = 12.dp))
                     }
                     Waveform(
                         wave, { held ?: part.floatValue }, { held = it },
@@ -232,7 +232,7 @@ private fun Controls(
                             held = null
                         },
                         // Without a picture, the song's own shape is what there is to look at.
-                        Modifier.padding(top = 12.dp).then(stage.glide("wave")).fillMaxWidth().height(if (pictured) 60.dp else (60.dp + room * .6f).coerceAtMost(220.dp)),
+                        Modifier.padding(top = 12.dp).then(stage.glide("wave")).fillMaxWidth().height(if (pictured || now.id <= 0L) 60.dp else (60.dp + room * .6f).coerceAtMost(240.dp)),
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
                         // As long as it is heard, not as long as it is in the file.
@@ -242,7 +242,7 @@ private fun Controls(
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         IconButton(Icon.Shuffle, "Shuffle", model::shuffle, Modifier.offset(x = (-12).dp), now.shuffle)
                         SkipButton(false, { model.skip(false) })
-                        PlayButton(now.playing, model::toggle)
+                        Rings(now.playing, look.accent, 76.dp) { PlayButton(now.playing, model::toggle) }
                         SkipButton(true, { model.skip(true) })
                         IconButton(
                             if (now.repeat == Player.REPEAT_MODE_ONE) Icon.RepeatOne else Icon.Repeat,
@@ -262,29 +262,49 @@ private fun Controls(
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {
                         Line(Icon.Sliders, look.text, 20.dp)
-                        Words(if (sound == PRESETS[0].second) "Change the sound" else PRESETS.firstOrNull { it.second == sound }?.first ?: "My sound", size = 16)
+                        Words(if (sound == PRESETS[0].second) "Change the sound" else (PRESETS + mine).firstOrNull { it.second == sound }?.first ?: "My sound", size = 16)
                         Line(Icon.Up, look.muted, 18.dp)
                     }
                 }
             }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icon.Down, "Back to the songs", { model.open.value = false }, line = 28.dp)
+            Spacer(Modifier.weight(1f))
+            IconButton(Icon.Queue, "Up next", onQueue)
+            IconButton(Icon.Settings, "Theme and sleep timer", onSettings)
+        }
     }
+}
+
+@Composable
+private fun Quietly(icon: Icon, text: String, onClick: () -> Unit) = Row(
+    Modifier.offset(x = (-8).dp).height(48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick).padding(start = 6.dp, end = 12.dp),
+    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    Line(icon, LocalLook.current.accent, 18.dp)
+    Words(text)
 }
 
 /** How it sounds. */
 @Composable
-fun SoundSheet() {
+fun SoundSheet(onKeep: () -> Unit) {
+    val context = LocalContext.current
+    val mine by Sound.mine.collectAsStateWithLifecycle()
     val p by Sound.params.collectAsStateWithLifecycle()
     val look = LocalLook.current
     var more by rememberSaveable { mutableStateOf(p.pitch != 0f || !p.keepPitch || p.telephone) }
     if (!Engine.works) Words("This phone can't change the sound. Songs play as they are.", Modifier.padding(start = EDGE, end = EDGE, top = 20.dp), 15, look.muted, lines = 3)
     Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = EDGE), Arrangement.spacedBy(8.dp)) {
-        for ((name, preset) in PRESETS) Chip(name, p == preset, { Sound.set(preset) })
+        for ((name, preset) in PRESETS + mine) Chip(name, p == preset, { Sound.set(preset) })
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = EDGE, end = EDGE, bottom = 12.dp)) {
         SliderRow("Speed", p.speed, .5f, 2f, .01f, "%.2f×".format(p.speed), { Sound.set(p.copy(speed = it)) }, 1f)
         SliderRow("Reverb", p.reverb, 0f, 1f, .01f, "${(p.reverb * 100).roundToInt()}%", { Sound.set(p.copy(reverb = it)) })
         SliderRow("Bass", p.bass, 0f, 1f, .5f / MOST_BASS_DB, "+%.1f dB".format(p.bass * MOST_BASS_DB), { Sound.set(p.copy(bass = it)) })
+        val own = mine.firstOrNull { it.second == p }?.first
+        if (own != null) Quietly(Icon.Bin, "Delete “$own”") { Sound.forget(context, own) }
+        else if (PRESETS.none { it.second == p }) Quietly(Icon.Plus, "Keep this sound", onKeep)
         val turn by animateFloatAsState(if (more) 90f else 0f, label = "more")
         Row(
             Modifier.offset(x = (-8).dp).height(48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button) { more = !more }.padding(start = 6.dp, end = 12.dp),

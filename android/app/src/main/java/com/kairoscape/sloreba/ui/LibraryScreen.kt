@@ -1,5 +1,7 @@
 package com.kairoscape.sloreba.ui
 
+import android.content.ContentUris
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -19,13 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -43,8 +49,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -54,58 +60,106 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
-import com.kairoscape.sloreba.library.Favourites
+import com.kairoscape.sloreba.Place
+import com.kairoscape.sloreba.Sort
+import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.library.plain
 import com.kairoscape.sloreba.play.Trouble
 import kotlinx.coroutines.delay
 
+/** What can be asked for from the list of songs; the sheets are over everything, so they are elsewhere. */
+interface LibraryAsks {
+    fun allow()
+    fun places()
+    fun settings()
+    fun song(song: Song)
+    fun sort()
+    fun list(key: Long)
+    fun addTo(key: Long)
+}
+
 @Composable
-fun LibraryScreen(
-    model: AppModel, allowed: Boolean, list: LazyListState, onAllow: () -> Unit,
-    onPlaces: () -> Unit, onSettings: () -> Unit, onSong: (Song) -> Unit,
-) {
+fun LibraryScreen(model: AppModel, allowed: Boolean, covered: Boolean, list: LazyListState, asks: LibraryAsks) {
     val look = LocalLook.current
     val songs by model.songs.collectAsStateWithLifecycle()
     val shown by model.shown.collectAsStateWithLifecycle()
     val place by model.place.collectAsStateWithLifecycle()
     val search by model.search.collectAsStateWithLifecycle()
     val now by model.now.collectAsStateWithLifecycle()
-    val hearts by Favourites.ids.collectAsStateWithLifecycle()
-    BackHandler(search != null) { model.search.value = null }
+    val kept by Lists.kept.collectAsStateWithLifecycle()
+    val hearts by Lists.hearts.collectAsStateWithLifecycle()
+    val sort by model.sort.collectAsStateWithLifecycle()
+    BackHandler(!covered && place != Place.All && search == null) { model.place.value = Place.All }
+    BackHandler(!covered && search != null) { model.search.value = null }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val asked = search
             if (asked != null) {
                 Spacer(Modifier.width(12.dp))
-                Search(asked, Modifier.weight(1f)) { model.search.value = it }
+                SearchField(asked, Modifier.weight(1f), 22, true) { model.search.value = it }
                 IconButton(Icon.Close, "Stop searching", { model.search.value = null })
             } else {
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(allowed, role = Role.Button, onClickLabel = "Choose a folder", onClick = onPlaces)
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(allowed, role = Role.Button, onClickLabel = "Playlists, artists, albums and folders", onClick = asks::places)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Words(if (allowed) place.title else "Sloreba", Modifier.weight(1f, false), 25)
+                        Words(if (allowed) place.title(kept) else "Sloreba", Modifier.weight(1f, false), 25)
                         if (allowed) Line(Icon.Down, look.muted, 22.dp, Modifier.padding(start = 4.dp, top = 3.dp))
                     }
-                    if (songs != null) Words(if (shown.size == 1) "1 song" else "${shown.size} songs", size = 14, color = look.muted)
+                    if (songs != null && (shown.isNotEmpty() || place != Place.All || search != null)) Words(if (shown.size == 1) "1 song" else "${shown.size} songs", size = 14, color = look.muted)
                 }
                 if (allowed) IconButton(Icon.Search, "Search", { model.search.value = "" })
-                IconButton(Icon.Settings, "Theme and sleep timer", onSettings)
+                IconButton(Icon.Settings, "Theme and sleep timer", asks::settings)
+            }
+        }
+        val mine = (place as? Place.List)?.key
+        if (allowed && search == null && shown.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, bottom = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(50)).background(look.surface).clickable(role = Role.Button) { model.shuffled(shown) }.padding(horizontal = 16.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                Line(Icon.Shuffle, look.accent, 18.dp)
+                Words("Shuffle", size = 15)
+            }
+            Spacer(Modifier.weight(1f))
+            if (mine != null) IconButton(Icon.More, "Change the playlist", { asks.list(mine) })
+            else if (place !is Place.Album && place != Place.Newest) Row(
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClickLabel = "Sort", onClick = asks::sort).padding(horizontal = 12.dp),
+                Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+            ) {
+                Words(sort.title, size = 15, color = look.muted)
+                Line(Icon.Down, look.muted, 16.dp)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                !allowed -> Message("Your music, slowed", "Sloreba plays the songs that are on this phone. For that it needs to see them.", "Show my songs", onAllow)
+                !allowed -> Message(
+                    "Sometimes you need moments to slow down", "Sloreba plays the songs on this phone, slowed. For that it needs to see them.", "Show my songs", true, asks::allow,
+                )
                 songs == null -> Unit
-                songs!!.isEmpty() -> Message("No songs yet", "Copy music to this phone, and it shows up here by itself.")
+                shown.isEmpty() && songs!!.isNotEmpty() && place == Place.All && search == null -> Unit          // still being put in order
+                songs!!.isEmpty() -> Message("No songs yet", "Copy music to this phone, and it shows up here by itself.", snail = true)
                 shown.isEmpty() && search != null -> Message("Nothing found", "No song or artist here is called that.")
-                shown.isEmpty() -> Message("No favourites yet", "Tap the heart of a song you love.")
-                else -> LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                    itemsIndexed(shown, key = { _, s -> s.id }, contentType = { _, _ -> 0 }) { i, song ->
-                        SongRow(i + 1, song, song.id == now?.id, song.id in hearts, { model.play(shown, song) }, { onSong(song) }, { model.heart(song.id) })
+                shown.isEmpty() && mine != null -> Message("Nothing in it yet", "Choose the songs for this playlist.", "Add songs") { asks.addTo(mine) }
+                shown.isEmpty() && place == Place.Favourite -> Message("No favourites yet", "Tap the heart of a song you love.")
+                shown.isEmpty() -> Message("Nothing here", "These songs are not on the phone any more.")
+                mine != null && search == null -> Arriving(place) {
+                    Reorder(shown, { it.id }, list, true, { from, to -> model.moveIn(mine, shown[from], shown[to]) }, Modifier.fillMaxSize(), PaddingValues(start = 12.dp, end = 4.dp, bottom = 12.dp)) { song, _, handle ->
+                        SongRow(song, song.id == now?.id, song.id in hearts, { model.play(shown, song) }, { asks.song(song) }, handle)
                     }
+                }
+                else -> Arriving(place) {
+                    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = 12.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
+                        items(shown, key = { it.id }, contentType = { 0 }) { song ->
+                            SongRow(song, song.id == now?.id, song.id in hearts, { model.play(shown, song) }, { asks.song(song) })
+                        }
+                    }
+                    Rail(list, shown.size) { i -> letter(shown.getOrNull(i), if (place == Place.Newest) Sort.Newest else sort) }
                 }
             }
         }
@@ -114,17 +168,24 @@ fun LibraryScreen(
     }
 }
 
+/** What the fast scroller shows for this song. */
+private fun letter(song: Song?, sort: Sort): String = when {
+    song == null || sort == Sort.Newest -> "•"
+    sort == Sort.Length -> "${(song.seconds / 60).toInt()} m"
+    else -> plain(if (sort == Sort.Artist) song.artist else song.title).firstOrNull()?.uppercase() ?: "–"
+}
+
 @Composable
-private fun Search(text: String, modifier: Modifier, onChange: (String) -> Unit) {
+fun SearchField(text: String, modifier: Modifier, size: Int, at: Boolean, onChange: (String) -> Unit) {
     val look = LocalLook.current
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    if (at) LaunchedEffect(Unit) { focus.requestFocus() }
     BasicTextField(
-        text, onChange, modifier.focusRequester(focus).semantics { contentDescription = "Search" }, singleLine = true, textStyle = wordStyle(22, look.text),
+        text, onChange, modifier.focusRequester(focus).semantics { contentDescription = "Search" }, singleLine = true, textStyle = wordStyle(size, look.text),
         cursorBrush = SolidColor(look.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         decorationBox = { field ->
             Box {
-                if (text.isEmpty()) Words("Song or artist", size = 22, color = look.muted)
+                if (text.isEmpty()) Words("Song or artist", size = size, color = look.muted)
                 field()
             }
         },
@@ -133,37 +194,43 @@ private fun Search(text: String, modifier: Modifier, onChange: (String) -> Unit)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SongRow(number: Int, song: Song, playing: Boolean, heart: Boolean, onPlay: () -> Unit, onMore: () -> Unit, onHeart: () -> Unit) {
+private fun SongRow(song: Song, playing: Boolean, heart: Boolean, onPlay: () -> Unit, onMore: () -> Unit, handle: (@Composable () -> Unit)? = null) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(16.dp)).background(if (playing) look.playing else Color.Transparent)
-            .drawBehind { if (playing) drawRect(look.accent, androidx.compose.ui.geometry.Offset(0f, size.height * .28f), Size(3.dp.toPx(), size.height * .44f)) }
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(if (playing) look.playing else Color.Transparent)
             .combinedClickable(role = Role.Button, onLongClickLabel = "More", onLongClick = onMore, onClick = onPlay).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Words("$number", Modifier.width(if (number > 999) 44.dp else 36.dp), 15, if (playing) look.accent else look.muted)
-        Column(Modifier.weight(1f).padding(end = 12.dp, top = 6.dp, bottom = 6.dp)) {
-            Words(song.title, size = 17)
+        Tile(song.uri, 46.dp)
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+            Words(song.title, size = 17, color = if (playing) look.accent else look.text)
             if (song.under.isNotEmpty()) Words(song.under, size = 14, color = look.muted)
         }
-        if (heart) IconButton(Icon.Heart, "Remove from favourites", onHeart, on = true, fills = true, line = 20.dp)
+        if (heart) Line(Icon.Heart, look.accent, 16.dp, full = true)
+        IconButton(Icon.More, "More", onMore, size = 44.dp, line = 20.dp)
+        handle?.invoke()
     }
 }
 
 @Composable
-private fun Message(title: String, text: String, button: String? = null, onClick: () -> Unit = {}) {
+private fun Message(title: String, text: String, button: String? = null, snail: Boolean = false, onClick: () -> Unit = {}) {
     val look = LocalLook.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Words(title, size = 24, align = TextAlign.Center, lines = 2)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (snail) Snail(Modifier.padding(bottom = 32.dp).size(150.dp, 116.dp))
+        Words(title, size = 24, align = TextAlign.Center, lines = 3)
         Words(text, Modifier.padding(top = 8.dp), 16, look.muted, lines = 5, align = TextAlign.Center)
-        if (button != null) {
-            Box(
-                Modifier.padding(top = 24.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(50)).background(look.accent)
-                    .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
-                Alignment.Center,
-            ) { Words(button, size = 17, color = look.accentText) }
-        }
+        if (button != null) BigButton(button, Modifier.padding(top = 24.dp), onClick)
     }
+}
+
+/** The one thing to do. */
+@Composable
+fun BigButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(50)).background(look.accent).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
+        Alignment.Center,
+    ) { Words(text, size = 17, color = look.accentText) }
 }
 
 /** What went wrong, for a moment. */
@@ -179,7 +246,7 @@ fun Notice(modifier: Modifier = Modifier) {
             Trouble.now.value = null
         }
     }
-    AnimatedVisibility(text != null, modifier.fillMaxWidth(), enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(text != null, modifier.fillMaxWidth(), enter = fadeIn(slow(400)), exit = fadeOut(slow(600))) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), Alignment.Center) {
             Words(
                 last, Modifier.clip(RoundedCornerShape(16.dp)).background(look.menu).semantics { liveRegion = LiveRegionMode.Polite }
@@ -208,17 +275,19 @@ private fun MiniPlayer(model: AppModel, now: Now) {
                 val thin = 2.dp.toPx()                       // the edge to the list shows how far the song is
                 drawRect(look.groove, size = Size(size.width, thin))
                 drawRect(look.accent, size = Size(size.width * part.coerceIn(0f, 1f), thin))
-            }.pointerInput(Unit) { detectVerticalDragGestures { _, by -> if (by < -2.dp.toPx()) model.open.value = true } }.padding(start = 16.dp, end = 12.dp),
+            }.pointerInput(Unit) { detectVerticalDragGestures { _, by -> if (by < -2.dp.toPx()) model.open.value = true } }.padding(start = 14.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Line(Icon.Up, look.muted, 22.dp)
+        Tile(remember(now.id) { if (now.id > 0) ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, now.id) else null }, 44.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Words(now.title, size = 17)
-            if (now.artist.isNotEmpty()) Words(now.artist, size = 14, color = look.muted)
+        Echoing(now.id, Modifier.weight(1f).clipToBounds()) {
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Words(now.title, size = 17)
+                if (now.artist.isNotEmpty()) Words(now.artist, size = 14, color = look.muted)
+            }
         }
         Spacer(Modifier.width(8.dp))
-        PlayButton(now.playing, model::toggle, 50.dp)
+        Rings(now.playing, look.accent, 50.dp) { PlayButton(now.playing, model::toggle, 50.dp) }
         SkipButton(true, { model.skip(true) }, 48.dp)
     }
 }
