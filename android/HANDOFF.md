@@ -1,6 +1,6 @@
 # Sloreba for Android: where it stands
 
-Updated 27 December 2026. How to build it: [README.md](README.md).
+Updated 30 December 2026. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
@@ -14,6 +14,13 @@ Updated 27 December 2026. How to build it: [README.md](README.md).
 - A folder of pictures for songs without a cover (`library/Pictures.kt`): chosen in the settings, no new permission.
   A song keeps its picture, worked out from the two names, so nothing is stored. Never on the lock screen: they may be
   private. "Change while playing" brings another one every minute.
+- Ready for the Play Store: `store/play-console.md` has the steps, `store/listing.md` the texts, `./store.sh` builds
+  the signed file. The first release is called 1.0.0.
+- When something goes wrong: a song that can't be played is named on the screen and skipped (`play/Trouble.kt`); without
+  the C++ engine songs play as they are; after three bad starts in a row the queue, the theme and the pictures are
+  forgotten (`Start.kt`); if Android closes the player, the app connects to it again; "play" on headphones wakes the app
+  only if there is something to go on with (`play/HeadphoneButton.kt`), because Android closes it by force otherwise.
+- Only the theme and the sound go into Android's backup: songs and folders have other numbers on another phone.
 - Once all music was distorted: `SoundProcessor` handed the player its whole buffer instead of only the new sound, so
   half of what was heard was left over from before. Fixed;
   `SoundProcessorTest` fails without the fix (3 s of song became 6 s of sound).
@@ -23,8 +30,11 @@ Updated 27 December 2026. How to build it: [README.md](README.md).
 - What the drifting picture costs in battery: not measured. In themes that stand still it is the only thing that moves.
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, fast scrolling, seamless change between songs of different sample rates.
-- A signing key of its own (kept outside the repository) before any release: test builds use the debug key.
-  The name `com.kairoscape.sloreba` is final once it is in the Play Store.
+- The upload key: the owner makes it with `./store.sh`. Test builds use the debug key, so a phone with one of them must
+  delete it before it can install the app from Play. The name `com.kairoscape.sloreba` is final once it is there.
+- Tried on Android 16 and 17 only. Android 8 to 15: Android's own checker (`./gradlew lintRelease`) finds nothing. A phone
+  with Android 9 is planned; there covers, pictures and the lock screen take other ways through the code.
+- Favourites are kept by Android's number for a song. A song that is moved to another folder may lose its heart.
 - A release here must **not** be marked "latest": the computer version looks there for its own updates.
 
 ## Tests

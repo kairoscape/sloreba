@@ -19,7 +19,7 @@ import java.nio.ByteBuffer
  * at the start of the next.
  */
 @OptIn(UnstableApi::class)
-class SoundProcessor : BaseAudioProcessor(), AudioProcessorChain {
+class SoundProcessor(private val make: (Int) -> Engine? = Engine::of) : BaseAudioProcessor(), AudioProcessorChain {
     /** The player says this right before the last song ends: nothing follows, so the reverb may ring out. */
     @Volatile var last = false
 
@@ -43,10 +43,10 @@ class SoundProcessor : BaseAudioProcessor(), AudioProcessorChain {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val e = engine ?: return
         val channels = inputAudioFormat.channelCount
         val frames = minOf(inputBuffer.remaining() / (2 * channels), MOST)
         if (frames == 0) return
+        val e = engine ?: return pass(inputBuffer, frames, channels)
         follow(e)
         val direct = if (inputBuffer.isDirect) inputBuffer else copy(inputBuffer, frames * 2 * channels)
         val ready = e.feed(direct, frames, channels)
@@ -70,6 +70,16 @@ class SoundProcessor : BaseAudioProcessor(), AudioProcessorChain {
         out.limit(ready * 4)                     // the rest of it is older sound
         made += ready
         clock.note(made, (fed - e.inside).coerceAtLeast(0.0))
+    }
+
+    /** Without an engine: the song as it is, on two channels. */
+    private fun pass(from: ByteBuffer, frames: Int, channels: Int) {
+        val out = replaceOutputBuffer(frames * 4)
+        repeat(frames) {
+            val left = from.short
+            out.putShort(left).putShort(if (channels == 2) from.short else left)
+        }
+        out.flip()
     }
 
     private var spare: ByteBuffer? = null
@@ -98,7 +108,7 @@ class SoundProcessor : BaseAudioProcessor(), AudioProcessorChain {
         if (format == AudioFormat.NOT_SET) return
         if (engine?.sampleRate != format.sampleRate) {
             engine?.release()
-            engine = Engine(format.sampleRate)
+            engine = make(format.sampleRate)
             set = null
         } else if (!ended || last) {             // a jump, not the next song
             engine?.reset()

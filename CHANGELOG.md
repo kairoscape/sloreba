@@ -1,5 +1,14 @@
 # Changelog
 
+## Android 1.0.0 (not released yet)
+
+- **The first Sloreba for the Play Store.**
+- **The cover is part of the player:** it melts into the theme, behind the rain and snow.
+- **Your own pictures** for songs without a cover.
+- **Easier to find:** a real button for the sound, and an arrow where the player opens.
+- **Larger text fits,** and the app no longer starts in white.
+- **When something goes wrong,** it says so and goes on: with broken songs, and when the app couldn't start.
+
 ## Unreleased
 
 Linux catches up with Windows. Made and measured on Ubuntu 26.04.

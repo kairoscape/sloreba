@@ -51,7 +51,10 @@ object Pictures {
     /** Android lets us read this one folder from now on, also after a restart. null: no folder. */
     fun choose(context: Context, tree: Uri?) {
         val before = state.value?.tree
-        if (tree != null) context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (tree != null) try {
+            context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {         // some storage can't be kept: then it is there until the app is closed
+        }
         if (before != null && before != tree) try {
             context.contentResolver.releasePersistableUriPermission(before, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {         // it was already taken back

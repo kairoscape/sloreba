@@ -1,5 +1,7 @@
 package com.kairoscape.sloreba.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -156,7 +161,7 @@ fun Chip(text: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
     val look = LocalLook.current
     val shape = RoundedCornerShape(50)
     Box(
-        modifier.height(40.dp).clip(shape).background(if (on) look.chipOn else look.surface)
+        modifier.heightIn(min = 40.dp).clip(shape).background(if (on) look.chipOn else look.surface)
             .then(if (on) Modifier.border(1.dp, look.chipOnEdge, shape) else Modifier)
             .selectable(on, role = Role.RadioButton, onClick = onClick).padding(horizontal = 14.dp),
         Alignment.Center,
@@ -182,6 +187,10 @@ private fun Modifier.sideways(onMove: (Float) -> Unit, onDone: () -> Unit, edge:
         }
     }
 }
+
+/** So much room as these words need when the phone shows larger text, but never so much that no slider is left. */
+@Composable
+private fun room(dp: Int): Dp = (dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)).dp
 
 /** Label, slider, value. rest: where nothing is changed, marked with a dot and easy to hit. */
 @Composable
@@ -211,7 +220,7 @@ fun SliderRow(
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Words(label, Modifier.width(62.dp))
+        Words(label, Modifier.width(room(62)))
         Canvas(Modifier.weight(1f).height(48.dp).sideways(::set, {}, 10.dp)) {
             val r = 10.dp.toPx()
             val y = size.height / 2
@@ -228,7 +237,7 @@ fun SliderRow(
             drawCircle(Color.Black.copy(alpha = .18f), r * 1.12f, Offset(knob, y + 1.dp.toPx()))
             drawCircle(look.play, r, Offset(knob, y))
         }
-        Words(shown, Modifier.width(66.dp), align = TextAlign.End)
+        Words(shown, Modifier.width(room(66)), align = TextAlign.End)
     }
 }
 
@@ -237,10 +246,10 @@ fun SliderRow(
 fun SwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
         Arrangement.SpaceBetween, Alignment.CenterVertically,
     ) {
-        Words(label)
+        Words(label, Modifier.weight(1f).padding(end = 12.dp), lines = 2)
         Canvas(Modifier.size(44.dp, 26.dp)) {
             drawRoundRect(if (on) look.accent else look.off, cornerRadius = CornerRadius(size.height / 2))
             drawCircle(if (on) look.accentText else look.play, size.height / 2 - 4.dp.toPx(), Offset(if (on) size.width - size.height / 2 else size.height / 2, size.height / 2))
@@ -254,6 +263,8 @@ fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, 
     val look = LocalLook.current
     val move by rememberUpdatedState(onMove)
     val done by rememberUpdatedState(onDone)
+    val grown = remember { Animatable(if (wave == null) 0f else 1f) }        // the shape grows out of the line once it is known
+    LaunchedEffect(wave == null) { if (wave == null) grown.snapTo(0f) else grown.animateTo(1f, tween(450)) }
     Box(
         modifier.sideways({ move(it) }, { done() }, 0.dp).semantics { contentDescription = "Song position" }.drawWithCache {
             val w = size.width
@@ -275,11 +286,12 @@ fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, 
                 if (wave == null) {
                     drawRect(look.groove, Offset(0f, h / 2 - thin / 2), Size(w, thin))
                     drawRect(played, Offset(0f, h / 2 - thin / 2), Size(head, thin))
-                } else {
+                } else scale(1f, grown.value.coerceAtLeast(.01f)) {
                     clipRect(left = head) { drawPath(bars, look.waveRest) }
                     clipRect(right = head) { drawPath(bars, played) }
                 }
-                if (needle && head > 0) drawRect(look.text, Offset((head - thin / 2).coerceIn(0f, w - thin), 0f), Size(thin, h))
+                val high = minOf(h, 24.dp.toPx()).let { it + (h - it) * grown.value }
+                if (needle && head > 0) drawRect(look.text, Offset((head - thin / 2).coerceIn(0f, w - thin), (h - high) / 2), Size(thin, high))
             }
         },
     )

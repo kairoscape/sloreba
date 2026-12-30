@@ -1,6 +1,7 @@
 package com.kairoscape.sloreba
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,16 +36,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.kairoscape.sloreba.library.Favourites
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.play.Trouble
 import com.kairoscape.sloreba.play.Watching
+import com.kairoscape.sloreba.ui.AboutSheet
 import com.kairoscape.sloreba.ui.Backdrop
 import com.kairoscape.sloreba.ui.LibraryScreen
 import com.kairoscape.sloreba.ui.LocalLook
+import com.kairoscape.sloreba.ui.Notice
 import com.kairoscape.sloreba.ui.PlacesSheet
 import com.kairoscape.sloreba.ui.PlayerScreen
 import com.kairoscape.sloreba.ui.SettingsSheet
@@ -63,7 +72,11 @@ class MainActivity : ComponentActivity() {
         check()
         // Turned down for good: Android doesn't ask again, only its settings help.
         if (!yes && askedBefore && !shouldShowRequestPermissionRationale(permission)) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+            } catch (_: ActivityNotFoundException) {
+                Trouble.now.value = "Allow music in the phone's settings, under Apps, Sloreba"
+            }
         }
         askedBefore = true
     }
@@ -85,7 +98,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) Start.begin(this)
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            delay(Start.WELL_MS)
+            Start.well(this@MainActivity)
+        }
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         check()
         setContent {
@@ -112,6 +130,7 @@ class MainActivity : ComponentActivity() {
         val list = rememberLazyListState()
         var settings by remember { mutableStateOf(false) }
         var sound by remember { mutableStateOf(false) }
+        var about by remember { mutableStateOf(false) }
         var places by remember { mutableStateOf(false) }
         var song by remember { mutableStateOf<Song?>(null) }
         var lastSong by remember { mutableStateOf<Song?>(null) }         // still shown while its sheet goes down
@@ -129,9 +148,10 @@ class MainActivity : ComponentActivity() {
                     else fadeIn(tween(200)) togetherWith (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(140)))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model, show, art != null, sound || settings, { sound = true }, { settings = true })
+                if (playing) PlayerScreen(model, show, art != null, sound || settings || about, { sound = true }, { settings = true })
                 else LibraryScreen(model, allowed, list, { ask.launch(permission) }, { places = true }, { settings = true }, { song = it })
             }
+            if (player) Notice(Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).padding(top = 56.dp))
             Sheet(places, { places = false }) {
                 PlacesSheet(songs.orEmpty(), hearts, place) {
                     model.place.value = it
@@ -145,7 +165,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Sheet(sound, { sound = false }) { SoundSheet() }
-            Sheet(settings, { settings = false }) { SettingsSheet(model.taste, model::pictures) }
+            Sheet(settings, { settings = false }) { SettingsSheet(model.taste, model::pictures) { settings = false; about = true } }
+            Sheet(about, { about = false }) { AboutSheet() }
         }
     }
 
@@ -153,11 +174,13 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         check()                                              // it may have been allowed in the settings meanwhile
         Watching.now.value = true
+        model.connect()                                      // the player may have been closed meanwhile
         model.look()                                         // there may be new pictures in the folder
     }
 
     override fun onStop() {
         Watching.now.value = false
+        Start.well(this)
         super.onStop()
     }
 }

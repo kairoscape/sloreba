@@ -6,5 +6,8 @@
 - The Windows downloads are not code-signed yet. SignPath Foundation signs open source projects for
   free, but wants proof that a program is used and trusted (https://signpath.org/apply). See docs/code-signing.md.
 - The name was checked on GitHub, PyPI and the web (December 2026), not in trademark registers.
-- Android (`android/`): no signing key exists yet, test builds use Android Studio's debug key. The release key must be
-  kept outside this repository; whoever takes over needs it, and its passwords, to update the app.
+- Android (`android/`): `store.sh` makes the upload key for the Play Store in `~/keys/sloreba/upload.jks`, and writes
+  its password to `android/keystore.properties`, which Git ignores. Whoever takes over needs both, or asks Google for a new
+  upload key: Google keeps the real signing key (Play App Signing). Steps: `android/store/play-console.md`.
+- The app and its store page link to `docs/privacy.md` on GitHub. If the repository moves, change the address in
+  `ui/About.kt` and in the Play Console.

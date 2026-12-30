@@ -1,0 +1,6 @@
+Rubber Band Library, which changes speed and pitch.
+Copyright 2007-2024 Particular Programs Ltd.
+
+Distributed under the GNU General Public License, version 2 or (at your option) any later version. Sloreba uses it under version 3, printed on this page. Sloreba replaces some of its slowest parts with its own; the changes are in android/tools/rubberband.patch of Sloreba's source code.
+
+https://breakfastquay.com/rubberband/

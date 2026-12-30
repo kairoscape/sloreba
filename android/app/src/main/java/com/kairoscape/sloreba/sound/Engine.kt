@@ -3,8 +3,7 @@ package com.kairoscape.sloreba.sound
 import java.nio.ByteBuffer
 
 /** The sound engine, in C++: see src/main/cpp/engine.h. For one thread only. */
-class Engine(val sampleRate: Int) {
-    private var handle = create(sampleRate)
+class Engine private constructor(val sampleRate: Int, private var handle: Long) {
 
     fun set(p: Params) = set(handle, p.speed, p.pitch, p.keepPitch, p.reverb, p.bass, p.underwater, p.telephone, p.eightD)
 
@@ -25,9 +24,16 @@ class Engine(val sampleRate: Int) {
     }
 
     companion object {
-        init {
+        /** Not on a phone it wasn't built for, or when the app was copied there without this part. */
+        val works: Boolean = try {
             System.loadLibrary("sloreba")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
         }
+
+        /** null: there is no engine here, and songs play as they are. */
+        fun of(sampleRate: Int): Engine? = if (works) create(sampleRate).takeIf { it != 0L }?.let { Engine(sampleRate, it) } else null
 
         @JvmStatic private external fun create(sampleRate: Int): Long
         @JvmStatic private external fun destroy(handle: Long)

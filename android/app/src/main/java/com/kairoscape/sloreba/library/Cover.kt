@@ -16,6 +16,8 @@ fun coverOf(context: Context, song: Uri): Bitmap? = try {
     else context.contentResolver.openInputStream(Uri.withAppendedPath(song, "albumart")).use(BitmapFactory::decodeStream)
 } catch (_: IOException) {                       // there is none
     null
-} catch (_: SecurityException) {
+} catch (_: RuntimeException) {                  // each maker's Android has its own way to say no
+    null
+} catch (_: OutOfMemoryError) {
     null
 }

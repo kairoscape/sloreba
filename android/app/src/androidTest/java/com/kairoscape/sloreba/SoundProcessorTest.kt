@@ -78,6 +78,28 @@ class SoundProcessorTest {
         smooth("no effects", sound)
     }
 
+    /** On a phone where the engine doesn't load, songs still play: on both sides, and not a sample is lost. */
+    @Test fun withoutAnEngine() {
+        val song = ByteBuffer.allocateDirect(10000 * 2).order(ByteOrder.nativeOrder())
+        for (i in 0 until 10000) song.putShort((i - 5000).toShort())
+        song.flip()
+        val processor = SoundProcessor { null }
+        processor.configure(AudioProcessor.AudioFormat(rate, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        var at = 0
+        while (song.hasRemaining()) {
+            processor.queueInput(song)
+            val b = processor.output
+            while (b.hasRemaining()) {
+                assertEquals((at - 5000).toShort(), b.short)
+                assertEquals((at++ - 5000).toShort(), b.short)
+            }
+        }
+        processor.queueEndOfStream()
+        assertEquals(10000, at)
+        assertTrue(processor.isEnded)
+    }
+
     @Test fun slowedKeepingThePitch() {
         val sound = play(6, listOf(0 to Params(speed = .75f)))
         assertEquals(8f, sound.size / rate.toFloat(), .05f)
