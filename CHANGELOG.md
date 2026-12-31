@@ -1,7 +1,9 @@
 # Changelog
 
-## Android, next version
+## Android 1.1.0 (not released yet)
 
+- **Lyrics:** give a song its words, from a file or by pasting them. With an .lrc file each line lights up when it is
+  sung, and a tap on a line goes there.
 - **The song's picture fills the screen.** The wave is a ring around a clear window in the middle; drag along it to
   jump. When you leave the phone alone, the whole picture lights up.
 - **Everything in the player is in the middle of the screen.**

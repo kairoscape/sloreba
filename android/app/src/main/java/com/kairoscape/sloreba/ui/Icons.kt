@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -12,7 +13,6 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Dp
 
 /** The computer's line icons (src/widgets.py), on a square of 24 by 24. */
@@ -36,6 +36,7 @@ enum class Icon(private val lines: String) {
     Handle("M5 9h14M5 15h14"),
     More("M12 5.4a.6 .6 0 1 0 0 1.2a.6 .6 0 0 0 0-1.2zM12 11.4a.6 .6 0 1 0 0 1.2a.6 .6 0 0 0 0-1.2zM12 17.4a.6 .6 0 1 0 0 1.2a.6 .6 0 0 0 0-1.2z"),
     Queue("M4 6.5h16M4 12h16M4 17.5h9"),
+    Lyrics("M5 4.500h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4.500 4v-4H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM7.500 8.800h9M7.500 12.200h5.500"),
     Plus("M12 5v14M5 12h14"),
     Person("M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM4.5 20c.8-3.6 3.800-5.500 7.500-5.500s6.700 1.900 7.500 5.500"),
     Disc("M12 3.5a8.500 8.500 0 1 0 0 17a8.500 8.500 0 0 0 0-17zM12 9.700a2.300 2.300 0 1 0 0 4.600a2.300 2.300 0 0 0 0-4.600z"),
