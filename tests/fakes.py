@@ -124,6 +124,11 @@ class Sandbox:
     def __exit__(self, *exc) -> None:
         for w in self.windows:
             w.shut_down()
+        if self.windows:
+            from src.main_window import _running
+
+            for worker in list(_running):                # still reading a song: Python must not end under it
+                worker.wait(10_000)
         pump(seconds=0.05)
         for p in self._patches:
             p.stop()

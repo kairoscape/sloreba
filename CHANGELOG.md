@@ -4,6 +4,7 @@
 
 - **Linux updates itself.** From this version on, *Update* fetches the new version, checks it and puts it in place, as on
   Windows. That goes for an installed Sloreba and for the AppImage.
+- **After an update the music goes on by itself** if it was playing, on Windows too.
 - **The window with what is new** opens in the middle of Sloreba again. On GNOME it opened too low, with its buttons
   below the screen.
 - **The small windows** are as large as what is in them, and can no longer be blown up to the whole screen.

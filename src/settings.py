@@ -63,6 +63,7 @@ _SIMPLE = {
     "updates/size": "",                 # bytes to download
     "updates/ran": "",                  # the version that ran last
     "updates/skipped": "",              # a version not to mention again
+    "updates/played": "",               # when it closed for an update with music on, in seconds since 1970
 }
 
 

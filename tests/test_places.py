@@ -67,6 +67,24 @@ class PlacesTest(unittest.TestCase):
         self.assertTrue(pump(lambda: w.player.position_seconds > 22), "doesn't go on from there")
         self.assertTrue(pump(lambda: w._prefetched is not None))
 
+    def test_after_an_update_the_music_goes_on_by_itself(self):
+        self.album()
+        for state, playing, ago, goes_on in (("installing", True, 5, True), ("installing", False, 5, False),
+                                             ("", True, 5, False), ("installing", True, 9999, False)):
+            w = self.open(self.folder("A"))
+            if not playing:
+                w.player.pause()
+            w.updates.state = state
+            w.shut_down()
+            if at := settings.get("updates/played"):
+                settings.put("updates/played", str(int(at) - ago))
+            for goes_on in (goes_on, False):                   # the start after that one is quiet again
+                w = self.again()
+                self.ready(w)
+                pump(seconds=0.2)
+                self.assertEqual(w.player.is_playing, goes_on, (state, playing, ago))
+                w.shut_down()
+
     def test_a_song_on_its_own_comes_back_too(self):
         songs = self.album()
         song(self.box.dir / "A" / "inside" / "x.wav", sr=8000)
