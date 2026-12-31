@@ -693,11 +693,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             b.clicked.connect(lambda _=False, n=name: self._apply_preset(n))
             flow.addWidget(b)
             self.preset_buttons[name] = b
-        self.keep_sound_btn = set_role(QtWidgets.QPushButton("+ Save sound"), "kind", "link")
+        self.keep_sound_btn = set_role(QtWidgets.QPushButton("Save this sound"), "kind", "link")
         self.keep_sound_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.keep_sound_btn.setToolTip("Keep how it sounds now under a name of your own")
         self.keep_sound_btn.clicked.connect(self._keep_sound)
-        flow.addWidget(self.keep_sound_btn)
         self._my_sounds: dict[str, Params] = {}
         self._fill_sounds()
         ctl.addWidget(chips)
@@ -715,7 +714,13 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         # More (on tap)
         self.more_btn = MoreButton("Pitch and more effects")
         self.more_btn.toggled.connect(self._toggle_more)
-        ctl.addWidget(self.more_btn, 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        below = QtWidgets.QHBoxLayout()
+        below.setSpacing(26)
+        below.addStretch(1)
+        below.addWidget(self.more_btn)
+        below.addWidget(self.keep_sound_btn)
+        below.addStretch(1)
+        ctl.addLayout(below)
 
         self.more = QtWidgets.QWidget()
         ml = QtWidgets.QVBoxLayout(self.more)
@@ -1174,7 +1179,6 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             if hasattr(self, "_sound_actions"):
                 self.sound_menu.removeAction(self._sound_actions.pop(name))
         self._my_sounds = sounds.all()
-        self._chips.removeWidget(self.keep_sound_btn)
         for name in self._my_sounds:
             b = set_role(QtWidgets.QPushButton(name.replace("&", "&&")), "kind", "chip")
             b.setCheckable(True)
@@ -1185,13 +1189,12 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self.preset_buttons[name] = b
             if hasattr(self, "_sound_actions"):
                 self._add_sound_action(self.sound_menu, name)
-        self._chips.addWidget(self.keep_sound_btn)
 
     def _sync_keep_sound(self) -> None:
-        """After the sounds: a way to keep this one, or to let go of one of yours."""
+        """A way to keep this sound, or to let go of one of yours."""
         on = next((n for n, b in self.preset_buttons.items() if b.isChecked()), None)
         self.keep_sound_btn.setVisible(on is None or on in self._my_sounds)
-        self.keep_sound_btn.setText("+ Save sound" if on is None else "Delete")
+        self.keep_sound_btn.setText("Save this sound" if on is None else "Delete this sound")
         self.keep_sound_btn.setToolTip("Keep how it sounds now under a name of your own" if on is None
                                        else f"Delete the sound “{on}”")
 

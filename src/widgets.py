@@ -96,7 +96,7 @@ QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {
 QFrame#editor QDoubleSpinBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
 
 QMenu {{ background: {c['menu']}; border: 1px solid {c['line']}; border-radius: 12px; padding: 6px; }}
-QMenu::item {{ padding: 8px 18px; border-radius: 8px; background: transparent; }}
+QMenu::item {{ padding: 8px 30px 8px 18px; border-radius: 8px; background: transparent; }}
 QMenu::item:selected {{ background: {c['hover']}; }}
 QMenu::item:disabled {{ color: {c['muted']}; }}
 QMenu::separator {{ height: 1px; background: {c['line']}; margin: 5px 10px; }}

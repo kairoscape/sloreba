@@ -13,6 +13,8 @@
 | ← → | Back or forward 5 seconds |
 | N, P | Next or previous song |
 | F | Add the song to your favourites, or take it out |
+| L | Lyrics |
+| Ctrl+F | Search the list of songs |
 | Ctrl+O, Ctrl+Shift+O | Open a song, open a folder |
 | Ctrl+S | Save |
 | Ctrl+M | Floating player |
@@ -33,6 +35,27 @@ screen, and the buttons on headphones work.
 - These notes stay on your computer, in `%APPDATA%\Kairoscape` (Windows) or `~/.config/Kairoscape` (Linux).
   `favourites.m3u8` is an ordinary playlist that other players can open.
 
+## Playlists
+
+- Right-click a song in the list, or press the three dots beside the volume, and choose *Add to a playlist*.
+- They are in the same menu as your folders. Each one is an ordinary `.m3u8` file in `Sloreba/playlists`, beside the notes
+  above. Sloreba also opens the `.m3u` and `.m3u8` files of other players: drop one on the window.
+
+## Lyrics
+
+Press the lines beside the heart, then choose a file or paste what you copied. You can also drop the file on the window.
+
+- An `.lrc` file says when each line is sung: the lines follow the song, and a click on one goes there. Plain text works
+  too.
+- Words inside the song's file are found by themselves, and so is `Song.lrc` beside `Song.mp3`.
+- What you add is kept on your computer with the song's name, so it still fits when the file moves. Nothing is looked up
+  online.
+
+## Your own sounds
+
+Set the sliders and press *Save this sound*. It gets a button after the ready-made ones. To take it away, choose it and press
+*Delete this sound*.
+
 ## Your own theme
 
 Make one in Settings, or write a small text file and put it in the *Themes folder* that Settings opens. Only `accent`
@@ -48,7 +71,7 @@ is needed.
 ```
 
 For more control, add `"dark": {…}` or `"light": {…}` with any of the colours in
-[ice.json](../assets/themes/ice.json).
+[mono.json](../assets/themes/mono.json).
 
 Add `"scene": "rain"`, `"snow"`, `"fireflies"` or `"stars"` for a moving background in your colours. It rests when the
 window is hidden, while the computer saves energy, and when animations are off (Windows: *Settings > Accessibility >
@@ -56,8 +79,8 @@ Visual effects*; Ubuntu: *Settings > Accessibility > Seeing*).
 
 ## Covers
 
-If a song file has a cover inside (MP3, FLAC, M4A, OGG, OPUS, WMA, WAV, AIFF), it shows faintly in the player. Sloreba
-doesn't look for covers online or in the folder.
+If a song file has a cover inside (MP3, FLAC, M4A, OGG, OPUS, WMA, WAV, AIFF), it fills the window. Sloreba doesn't look
+for covers online. For songs without one, choose a folder of pictures in Settings: each song then always gets the same one.
 
 ## New versions
 

@@ -18,12 +18,16 @@ import numpy as np  # noqa: E402
 from pedalboard.io import AudioFile  # noqa: E402
 from PySide6 import QtCore, QtGui  # noqa: E402
 
-from src import desktop, frame, settings, themes  # noqa: E402
+from src import art, desktop, frame, settings, themes  # noqa: E402
 from src.widgets import load_font  # noqa: E402
 from tests.fakes import Sandbox, app, pump  # noqa: E402
 
 NAMES = ("Intro", "Night drive", "Slow motion", "Echoes", "Last call", "Afterglow", "Neon rain", "Paper moon",
          "Static", "Blue hour", "Outro")
+
+WORDS = "".join(f"[00:{i * 4:02}]{line}\n" for i, line in enumerate((
+    "The city hums below the line", "We let the evening take its time", "Slow lights, slow rain, a longer road",
+    "And every window down", "Some moments need a slower song", "", "Hold it there a little more", "The way it was before")))
 
 
 def tone(path: Path, seed: int, seconds: int = 40, sr: int = 22050) -> None:
@@ -45,6 +49,28 @@ def wallpaper() -> QtGui.QImage:
         fade.setColorAt(at, QtGui.QColor(color))
     p = QtGui.QPainter(image)
     p.fillRect(image.rect(), fade)
+    p.end()
+    return image
+
+
+def sunset() -> QtGui.QImage:
+    """A made-up cover: the sun going down behind hills."""
+    image = QtGui.QImage(1200, 1200, QtGui.QImage.Format.Format_RGB32)
+    sky = QtGui.QLinearGradient(0, 0, 0, 800)
+    for at, color in ((0, "#2b1b5a"), (0.45, "#a8407f"), (0.8, "#ff8a5c"), (1, "#ffd08a")):
+        sky.setColorAt(at, QtGui.QColor(color))
+    p = QtGui.QPainter(image)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    p.fillRect(image.rect(), sky)
+    p.setPen(QtCore.Qt.PenStyle.NoPen)
+    p.setBrush(QtGui.QColor("#ffe9b8"))
+    p.drawEllipse(QtCore.QPointF(660, 560), 120, 120)
+    for i, color in enumerate(("#8c3a78", "#5a2a66", "#341c4a", "#180f2a")):
+        hill = QtGui.QPainterPath(QtCore.QPointF(0, 1200))
+        for x in range(0, 1201, 8):
+            hill.lineTo(x, 620 + i * 120 + 46 * np.sin(x / (170 - 18 * i) + i * 2.1) + 22 * np.sin(x / 61 + i * 3.7))
+        hill.lineTo(1200, 1200)
+        p.fillPath(hill, QtGui.QColor(color))
     p.end()
     return image
 
@@ -125,6 +151,7 @@ def main() -> None:
         w = box.window(album / "07 Neon rain.wav")
         w.resize(1000, 800)
         pump(lambda: w.player.is_playing and w._target is None)
+        w._show_art(art.Art(sunset()))
         for i in (1, 6, 9):
             w._toggle_favourite(w._queue[i])
         w._apply_preset("Slowed + Reverb")
@@ -136,6 +163,12 @@ def main() -> None:
         w._tick()
         grab(w.mini, "mini")
         w.mini.hide()
+        w._give_lyrics(WORDS, "")
+        pump(seconds=0.5)
+        grab(w, "lyrics")
+        w._read(False)
+        w._show_art(None)
+        pump(seconds=0.5)
         w._toggle_theme()
         grab(w, "light")
         grab_themes(w)

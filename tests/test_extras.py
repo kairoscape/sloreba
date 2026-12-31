@@ -76,7 +76,7 @@ class ExtrasTest(unittest.TestCase):
         w._apply_preset("Nightcore")
         self.assertTrue(w.keep_sound_btn.isHidden(), "it has a name already")
         w._set(speed=0.77, reverb=0.2)
-        self.assertEqual(w.keep_sound_btn.text(), "+ Save sound")
+        self.assertEqual(w.keep_sound_btn.text(), "Save this sound")
         with mock.patch.object(w, "_ask_name", return_value="  Rainy   drive "):
             w._keep_sound()
         self.assertEqual(sounds.all()["Rainy drive"].speed, 0.77)
