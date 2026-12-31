@@ -20,6 +20,7 @@ from PySide6 import QtCore, QtNetwork, QtWidgets
 
 from src import settings, update_screen, updates
 from src.settings_window import SettingsDialog
+from src.widgets import load_font
 
 from .fakes import Sandbox, app, pump
 
@@ -501,6 +502,7 @@ class UpdatesTest(unittest.TestCase):
 
     def test_small_windows_have_one_size_and_only_a_close_button(self):
         self.hub.notes = "- **It sings.** " + "And it sings a very long song. " * 12
+        load_font()                                          # as in the app. Without it Windows has very wide letters here
         w = self.found()
         w.update_card.news.click()
         page = self.page(w)
