@@ -7,12 +7,15 @@ import re
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .app import NAME, ROOT, VERSION
+from .frame import keep_small
 from .settings_window import Dialog, button
 from .updates import Updates, can_install, open_page
 from .widgets import C, ElidedLabel, IconButton, draw_icon, plain, set_role
 
 MOST_NOTES = 14
 LONGEST = 500                                # letters in one note
+WIDTH = 480                                  # of the page
+REST = 340                                   # what the page needs besides the notes, with the desktop's own bars
 
 
 def notes(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -175,7 +178,7 @@ class Head(QtWidgets.QWidget):
     def __init__(self, version: str, line: str) -> None:
         super().__init__()
         self.version, self.line = version, line
-        self.setFixedHeight(132)
+        self.setFixedSize(WIDTH, 132)
         self.setAccessibleName(f"{NAME} {version}. {line}")
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -201,8 +204,8 @@ class UpdateDialog(Dialog):
         super().__init__(parent)
         self.updates, self._new = updates, new
         self.setWindowTitle("New version" if new else "What's new")
-        self.setFixedWidth(480)
         lay = QtWidgets.QVBoxLayout(self)
+        keep_small(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         version = updates.version if new else VERSION
@@ -266,7 +269,8 @@ class UpdateDialog(Dialog):
         scroll.setWidget(page)
         page.setAutoFillBackground(False)                       # setWidget turns it on
         scroll.viewport().setAutoFillBackground(False)
-        scroll.setFixedHeight(min(340, max(90, page.heightForWidth(480))))
+        room = self.screen().availableGeometry().height() - REST            # a low screen: scroll more
+        scroll.setFixedHeight(max(90, min(340, room, page.heightForWidth(WIDTH))))
         return scroll
 
     def _skip(self) -> None:

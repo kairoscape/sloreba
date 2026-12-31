@@ -90,7 +90,9 @@ off: *Settings > Look for new versions*. Sloreba then never goes online by itsel
 
 - **Windows:** *Update* downloads the installer, compares it with the checksum GitHub lists, and installs it
   when you press *Restart Sloreba*.
-- **Portable zip and Linux:** *Download* opens the download page.
+- **Linux:** the same, if you installed Sloreba with `./install.sh` or use the AppImage. The AppImage keeps its
+  file name.
+- **Portable zip and from source:** *Download* opens the download page.
 
 ## Downloads
 
