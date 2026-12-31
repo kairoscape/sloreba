@@ -355,13 +355,14 @@ class LightWorkTest(unittest.TestCase):
                     return False
             watch = Watch()
             w.ring.installEventFilter(watch)
-            w.ring.set_fraction(0.5)
+            half = (w.ring.steps() // 2) / w.ring.steps()            # on a pixel, not between two
+            w.ring.set_fraction(half)
             self.assertTrue(pump(lambda: bool(areas), 1))
             areas.clear()
-            w.ring.set_fraction(0.5 + 0.1 / w.ring.steps())
+            w.ring.set_fraction(half + 0.1 / w.ring.steps())
             pump(seconds=0.05)
             self.assertEqual(areas, [])
-            w.ring.set_fraction(0.5 + 2 / w.ring.steps())
+            w.ring.set_fraction(half + 2 / w.ring.steps())
             self.assertTrue(pump(lambda: bool(areas), 1))
             self.assertLess(max(areas), 64)
 
