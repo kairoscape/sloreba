@@ -26,6 +26,8 @@ Updated 31 December 2026. How to build it: [README.md](README.md).
   picture and its rain or snow), darker around the ring, which tells it where it is (`Show.lens`). How much of it is
   seen behind words depends on how bright it is (`share`). Without a picture there is the snail (`Shell`,
   `res/drawable-nodpi/snail_shell.webp`, made with an image generator, only its light kept, so it takes any colour).
+- Lyrics (`library/Lyrics.kt`, `ui/LyricsView.kt`): from a file or pasted, each song's in `files/lyrics/`, found by the
+  song's name like the lists, and in Android's backup. Nothing is looked up online. Not read: words inside the song file.
 - Mono is black and white and the default on the phone: `Look.plain` draws lines where other themes have areas. The
   computer still starts with Ice.
 - A folder of pictures for songs without a cover (`library/Pictures.kt`): chosen in the settings, no new permission.
@@ -47,9 +49,9 @@ Updated 31 December 2026. How to build it: [README.md](README.md).
 - An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
 - What the drifting picture costs in battery: not measured. In themes that stand still it is the only thing that moves.
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
-- Saving songs, own themes, lyrics, changing a song's details, fading from one song into the next, Android Auto (Google
+- Saving songs, own themes, changing a song's details, fading from one song into the next, Android Auto (Google
   checks car apps separately), seamless change between songs of different sample rates.
-- Google Play: 1.0.0 (version code 1) is in internal testing, so the next upload needs version code 2 and the name
+- Google Play: 1.0.0 (version code 1) is in internal testing, 1.1.0 (version code 2) is ready to follow it. The name
   `com.kairoscape.sloreba` is final. What is still open is at the top of `store/play-console.md`.
 - Test builds use the debug key, so a phone with one of them must delete it before it can install the app from Play.
 - 1.0.0 was tried on emulators with Android 17 and 8.0 (permission, list, player, notification, headphone button and

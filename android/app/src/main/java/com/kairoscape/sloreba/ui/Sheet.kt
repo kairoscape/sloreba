@@ -347,6 +347,7 @@ fun ColumnScope.SongSheet(song: Song, heart: Boolean, inList: Boolean, act: (Son
         SheetRow("Add to a playlist", "", Icon.Plus, false) { act(SongAct.ToList) }
         if (inList) SheetRow("Remove from this playlist", "", Icon.Close, false) { act(SongAct.OutOfList) }
         SheetRow(if (heart) "Remove from favourites" else "Add to favourites", "", Icon.Heart, heart) { act(SongAct.Heart) }
+        SheetRow("Lyrics", "", Icon.Lyrics, false) { act(SongAct.Lyrics) }
         SheetRow("Play next", "", Icon.Next, false) { act(SongAct.Next) }
         SheetRow("Play last", "", Icon.Last, false) { act(SongAct.Last) }
         if (song.artist.isNotEmpty()) SheetRow("More by ${song.artist}", "", Icon.Person, false) { act(SongAct.Artist) }
@@ -355,7 +356,7 @@ fun ColumnScope.SongSheet(song: Song, heart: Boolean, inList: Boolean, act: (Son
     }
 }
 
-enum class SongAct { ToList, OutOfList, Heart, Next, Last, Artist, Album, Share }
+enum class SongAct { ToList, OutOfList, Heart, Lyrics, Next, Last, Artist, Album, Share }
 
 /** Where the file picker starts: Android gives out no storage as a whole. */
 private val PICTURES = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Pictures")

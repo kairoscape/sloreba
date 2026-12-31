@@ -3,6 +3,7 @@ package com.kairoscape.sloreba
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -13,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
@@ -37,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -48,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.library.Texts
 import com.kairoscape.sloreba.play.Cut
 import com.kairoscape.sloreba.play.Trouble
 import com.kairoscape.sloreba.play.Watching
@@ -59,6 +63,7 @@ import com.kairoscape.sloreba.ui.LibraryAsks
 import com.kairoscape.sloreba.ui.LibraryScreen
 import com.kairoscape.sloreba.ui.ListSheet
 import com.kairoscape.sloreba.ui.LocalLook
+import com.kairoscape.sloreba.ui.LyricsSheet
 import com.kairoscape.sloreba.ui.NameSheet
 import com.kairoscape.sloreba.ui.Notice
 import com.kairoscape.sloreba.ui.PickSheet
@@ -96,6 +101,7 @@ private sealed interface Over {
     data class List(val key: Long) : Over
     data class Pick(val key: Long) : Over
     data class Rename(val key: Long) : Over
+    data class Lyrics(val song: Song) : Over
 }
 
 class MainActivity : ComponentActivity() {
@@ -113,6 +119,21 @@ class MainActivity : ComponentActivity() {
         askedBefore = true
     }
 
+    private val lyricsFile = registerForActivityResult(OpenDocument()) { uri ->
+        val song = model.lyricsFor
+        if (uri != null && song != null) lifecycleScope.launch { lyrics(song, Texts.read(this@MainActivity, uri), "There are no lyrics in this file") }
+    }
+
+    private suspend fun lyrics(song: Song, text: String?, ifNone: String) {
+        show.added = true
+        val kept = text != null && Texts.keep(this, song, text)
+        if (!kept) show.added = false
+        Trouble.now.value = if (kept) "Lyrics added" else ifNone
+    }
+
+    private fun pasted(): String? = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+
+    private val show = Show()
     private val askToShow = registerForActivityResult(RequestPermission()) { yes -> if (yes) Watching.allowed.value++ }
 
     /** The player on the lock screen and among the notifications needs a yes. Asked once, when music plays. */
@@ -187,7 +208,6 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) { if (Cut.found(this@MainActivity)) over = Over.CutOff }
         val player = open && now != null
-        val show = remember { Show() }
         val art = rememberArt(model, player, show)
         LaunchedEffect(now?.playing) { if (now?.playing == true) showOutside() }
         Box(Modifier.fillMaxSize()) {
@@ -200,7 +220,7 @@ class MainActivity : ComponentActivity() {
                     else (fadeIn(brisk(200)) + scaleIn(brisk(240), .97f)) togetherWith (slideOutVertically(brisk(240)) { it / 8 } + fadeOut(brisk(150)))).using(SizeTransform(clip = false))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model, show, over != null, { over = Over.Sound }, { over = Over.Settings }, { over = Over.Queue }, { over = Over.One(it) })
+                if (playing) PlayerScreen(model, show, over != null, { over = Over.Sound }, { over = Over.Settings }, { over = Over.Queue }, { over = Over.One(it) }, { over = Over.Lyrics(it) })
                 else LibraryScreen(model, allowed, over != null, list, asks)
             }
             if (player) Notice(Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).padding(top = 56.dp))
@@ -227,13 +247,38 @@ class MainActivity : ComponentActivity() {
                             SongAct.ToList -> over = Over.ToList(listOf(o.song))
                             SongAct.OutOfList -> (place as? Place.List)?.let { model.removeFrom(it.key, o.song) }
                             SongAct.Heart -> model.heart(o.song)
+                            SongAct.Lyrics -> over = Over.Lyrics(o.song)
                             SongAct.Next -> model.next(o.song)
                             SongAct.Last -> model.last(o.song)
                             SongAct.Artist -> go(Place.Artist(o.song.artist))
                             SongAct.Album -> go(Place.Album(o.song.album))
                             SongAct.Share -> share(o.song)
                         }
-                        if (what != SongAct.ToList) close()
+                        if (what != SongAct.ToList && what != SongAct.Lyrics) close()
+                    }
+                    is Over.Lyrics -> {
+                        val changed by Texts.changed.collectAsStateWithLifecycle()
+                        val has by produceState(false, o.song, changed) { value = Texts.of(this@MainActivity, o.song) != null }
+                        LyricsSheet(
+                            o.song, has,
+                            onFile = {
+                                model.lyricsFor = o.song
+                                close()
+                                try {
+                                    lyricsFile.launch(arrayOf("*/*"))       // Android doesn't know .lrc files by name
+                                } catch (_: ActivityNotFoundException) {
+                                    Trouble.now.value = "This phone can't choose files"
+                                }
+                            },
+                            onPaste = {
+                                close()
+                                lifecycleScope.launch { lyrics(o.song, pasted(), "Copy the lyrics first, then paste them here") }
+                            },
+                            onRemove = {
+                                close()
+                                lifecycleScope.launch { Texts.remove(this@MainActivity, o.song) }
+                            },
+                        )
                     }
                     is Over.ToList -> ToListSheet(kept, { over = Over.Name(o.songs) }) { key ->
                         model.addTo(key, o.songs)

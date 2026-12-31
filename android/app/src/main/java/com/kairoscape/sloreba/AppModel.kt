@@ -257,6 +257,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Seconds into the song, as long as it is at its own speed. */
+    /** The song that gets the words from the file being chosen. */
+    var lyricsFor: Song? = null
+
     fun position(): Float = (player?.currentPosition ?: 0L) / 1000f
 
     fun shuffle() {

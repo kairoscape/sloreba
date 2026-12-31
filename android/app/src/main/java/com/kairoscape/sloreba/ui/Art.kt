@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val AROUND = .5f                  // how bright the picture is outside the ring
+private const val DIM = .16f                     // the snail behind the words of a song
 private const val SHELL = 250f                   // in the snail's picture: how large its shell is, and where its middle
 private const val SHELL_X = 487f
 private const val SHELL_Y = 500f
@@ -94,6 +95,12 @@ data class Lens(val at: Offset, val radius: Float)
 class Show {
     var quiet by mutableStateOf(false)
     var lens by mutableStateOf<Lens?>(null)
+
+    /** Words were just given to the song: show them. */
+    var added = false
+
+    /** Its words are shown, over all of the picture. */
+    var reading by mutableStateOf(false)
 
     /** The song has no picture, neither its own nor one from the folder. */
     var bare by mutableStateOf(false)
@@ -167,6 +174,10 @@ fun share(words: Float, background: Float, picture: Float, contrast: Float): Flo
     return ((seen(limit) - from) / (to - from)).coerceIn(0f, 1f)
 }
 
+/** 1 while the words of the song are shown. */
+@Composable
+private fun reading(show: Show): State<Float> = animateFloatAsState(if (show.reading) 1f else 0f, brisk(280), label = "reading")
+
 /** 1 while the player rests, 0 with its controls. */
 @Composable
 private fun resting(show: Show): State<Float> = animateFloatAsState(if (show.quiet) 1f else 0f, brisk(if (show.quiet) 460 else 240), label = "rest")
@@ -181,6 +192,7 @@ private fun resting(show: Show): State<Float> = animateFloatAsState(if (show.qui
 fun Picture(art: Art, show: Show, seconds: () -> Float) {
     val look = LocalLook.current
     val resting = resting(show)
+    val reading = reading(show)
     val behind = remember(art, look) {
         fun k(contrast: Float) = share(look.muted.luminance(), look.canvasLow.luminance(), if (look.isLight) art.darkest else art.brightest, contrast)
         // Icons, words, and all the rest: a white picture would dazzle in the dark.
@@ -194,6 +206,7 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
         val (at, radius) = show.lens ?: return@Canvas               // read here, so that it keeps up with the ring
         val (x, y) = at
         val rest = resting.value
+        val read = reading.value
         val aside = size.width > size.height                              // the phone lies on its side: ring left, words right
         // A cover is square, and its middle is in the ring. One from the folder fills the screen.
         val high = if (art.own && !aside) maxOf(2 * y, size.width * 1.25f) else size.height
@@ -219,18 +232,18 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
             minOf(size.height, middle + high / 2) to if (art.own) 0f else words,
         )
         val fade = LinearGradient(
-            0f, 0f, 0f, size.height, stops.map { (it.second * 255).toInt().coerceIn(0, 255) shl 24 }.toIntArray(),
+            0f, 0f, 0f, size.height, stops.map { ((it.second + (words - it.second) * read) * 255).toInt().coerceIn(0, 255) shl 24 }.toIntArray(),
             stops.map { (it.first / size.height).coerceIn(0f, 1f) }.toFloatArray(), Shader.TileMode.CLAMP,
         )
         drawIntoCanvas {
             paint.shader = ComposeShader(tiles, fade, PorterDuff.Mode.DST_IN)
             it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
             paint.shader = tiles
-            paint.alpha = (behind[2] * 255).toInt()
+            paint.alpha = (behind[2] * (1 - read) * 255).toInt()
             it.nativeCanvas.drawCircle(x, y, radius, paint)
             paint.alpha = 255
         }
-        drawCircle(look.text.copy(alpha = .3f), radius, at, style = Stroke(1.dp.toPx()))
+        drawCircle(look.text.copy(alpha = .3f * (1 - read)), radius, at, style = Stroke(1.dp.toPx()))
     }
 }
 
@@ -239,6 +252,7 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
 fun Shell(show: Show, seconds: () -> Float) {
     val look = LocalLook.current
     val resting = resting(show)
+    val reading = reading(show)
     val image = ImageBitmap.imageResource(R.drawable.snail_shell)
     val tint = remember(look) { ColorFilter.tint(look.text) }
     val window = remember { Path() }
@@ -250,7 +264,7 @@ fun Shell(show: Show, seconds: () -> Float) {
         fun snail(alpha: Float) = drawImage(image, dstOffset = corner.round(), dstSize = whole, alpha = alpha, colorFilter = tint, filterQuality = FilterQuality.Medium)
         window.rewind()
         window.addOval(Rect(at, radius))
-        clipPath(window, ClipOp.Difference) { snail(.45f + .4f * resting.value) }
-        clipPath(window) { snail(1f) }
+        clipPath(window, ClipOp.Difference) { snail((.45f + .4f * resting.value) * (1 - reading.value) + DIM * reading.value) }
+        clipPath(window) { snail(1f - (1 - DIM) * reading.value) }
     }
 }

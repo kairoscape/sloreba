@@ -67,7 +67,9 @@ import androidx.media3.common.Player
 import com.kairoscape.sloreba.AppModel
 import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.library.Lists
+import com.kairoscape.sloreba.library.Lyrics
 import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.library.Texts
 import com.kairoscape.sloreba.sound.Engine
 import com.kairoscape.sloreba.sound.MOST_BASS_DB
 import com.kairoscape.sloreba.sound.PRESETS
@@ -86,9 +88,8 @@ private const val QUIET_MS = 6000L               // so long after the last touch
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (Song) -> Unit) {
+fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (Song) -> Unit, onLyrics: (Song) -> Unit) {
     val now by model.now.collectAsStateWithLifecycle()
-    BackHandler(!covered) { model.open.value = false }
     val at = now ?: return
     val songs by model.songs.collectAsStateWithLifecycle()
     val song: Song? = remember(songs, at.id) { songs?.firstOrNull { it.id == at.id } }
@@ -104,13 +105,32 @@ fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> U
         }
     }
 
+    val context = LocalContext.current
+    val changed by Texts.changed.collectAsStateWithLifecycle()
+    var lyrics by remember { mutableStateOf<Lyrics?>(null) }     // those of the last song stay until the next ones are there
+    var wanted by remember { mutableStateOf(show.reading) }      // they come back with the next song that has some
+    LaunchedEffect(song, changed) {
+        val before = lyrics
+        lyrics = song?.let { Texts.of(context, it) }
+        if (before == null && lyrics != null && show.added) wanted = true
+        show.added = false
+    }
+    val words = lyrics?.takeIf { wanted }
+    show.reading = words != null
+    BackHandler(!covered) { if (words != null) wanted = false else model.open.value = false }
+
     val quiet = show.quiet
-    DisposableEffect(Unit) { onDispose { show.quiet = false } }
+    DisposableEffect(Unit) {
+        onDispose {
+            show.quiet = false
+            show.reading = false
+        }
+    }
     var touched by remember { mutableStateOf(false) }
     val help = LocalAccessibilityManager.current                // who needs longer gets longer, a screen reader for ever
-    LaunchedEffect(quiet, touched, covered, at.playing) {
-        if (!at.playing) show.quiet = false
-        if (quiet || touched || covered || !at.playing) return@LaunchedEffect
+    LaunchedEffect(quiet, touched, covered, at.playing, words != null) {
+        if (!at.playing || words != null) show.quiet = false
+        if (quiet || touched || covered || !at.playing || words != null) return@LaunchedEffect
         delay(help?.calculateRecommendedTimeoutMillis(QUIET_MS, containsIcons = true, containsText = true, containsControls = true) ?: QUIET_MS)
         show.quiet = true
     }
@@ -130,15 +150,21 @@ fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> U
         },
     ) {
         AnimatedContent(
-            quiet, label = "quiet",
-            transitionSpec = { if (targetState) fadeIn(brisk(460)) togetherWith fadeOut(brisk(300)) else fadeIn(brisk(180)) togetherWith fadeOut(brisk(120)) },
-        ) { still ->
+            if (words != null) Face.Words else if (quiet) Face.Song else Face.Controls, label = "face",
+            transitionSpec = { if (targetState == Face.Song) fadeIn(brisk(460)) togetherWith fadeOut(brisk(300)) else fadeIn(brisk(180)) togetherWith fadeOut(brisk(120)) },
+        ) { face ->
             val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 460 else 240)
-            if (still) SongAlone(stage, show, at, wave, { part.floatValue }) { show.quiet = false }
-            else Controls(stage, show, model, at, wave, part, onSound, onSettings, onQueue, song?.let { s -> { onSong(s) } })
+            if (face == Face.Words) {
+                // While they fade away they may already be gone.
+                val last = remember { mutableStateOf(words) }.apply { if (words != null) value = words }
+                last.value?.let { LyricsView(model, at, it, { wanted = false }, song?.let { s -> { onSong(s) } }) }
+            } else if (face == Face.Song) SongAlone(stage, show, at, wave, { part.floatValue }) { show.quiet = false }
+            else Controls(stage, show, model, at, wave, part, onSound, onSettings, onQueue, song?.let { s -> { onSong(s) } }, song?.let { s -> { if (lyrics != null) wanted = true else onLyrics(s) } })
         }
     }
 }
+
+private enum class Face { Controls, Song, Words }
 
 /** The status bar goes with the controls. Android's own buttons stay: hiding them brings up a card about it. */
 @Composable
@@ -196,7 +222,7 @@ private fun SongAlone(stage: Stage, show: Show, now: Now, wave: FloatArray?, par
 @Composable
 private fun Controls(
     stage: Stage, show: Show, model: AppModel, now: Now, wave: FloatArray?, part: MutableFloatState,
-    onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (() -> Unit)?,
+    onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (() -> Unit)?, onLyrics: (() -> Unit)?,
 ) {
     val look = LocalLook.current
     val sound by Sound.params.collectAsStateWithLifecycle()
@@ -271,6 +297,7 @@ private fun Controls(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icon.Down, "Back to the songs", { model.open.value = false }, line = 28.dp)
             Spacer(Modifier.weight(1f))
+            if (onLyrics != null) IconButton(Icon.Lyrics, "Lyrics", onLyrics)
             IconButton(Icon.Queue, "Up next", onQueue)
             IconButton(Icon.Settings, "Theme and sleep timer", onSettings)
         }

@@ -4,4 +4,5 @@
     <include domain="sharedpref" path="look.xml" />
     <include domain="sharedpref" path="sound.xml" />
     <include domain="file" path="lists.json" />
+    <include domain="file" path="lyrics/" />
 </full-backup-content>
