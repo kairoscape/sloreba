@@ -336,7 +336,8 @@ class SettingsDialog(Dialog):
         self._grid.setColumnStretch(4, 1)
         rows = -(-len(self.swatches) // 4)
         self._holder.setMinimumHeight(rows * 100)
-        self._scroll.setFixedHeight(min(rows, 3) * 100 + 4)          # more than three rows: scroll
+        most = 3 if self.screen().availableGeometry().height() > 860 else 2
+        self._scroll.setFixedHeight(min(rows, most) * 100 + 4)       # more than that: scroll
         self.wrong.setText("\n".join(wrong[:3]))
         self.wrong.setVisible(bool(wrong))
         self.edit_btn.setVisible(now.path is not None)

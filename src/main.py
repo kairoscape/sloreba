@@ -135,6 +135,7 @@ def _check() -> int:
     """Used on every release: does the packaged app have all its parts? Opens no window."""
     import numpy as np
 
+    from .art import snail
     from .audio_io import can_decode_everything, render
     from .dsp import Params
 
@@ -149,7 +150,7 @@ def _check() -> int:
     window.player.close()
     sound = _sound_library()
     kinds = {bytes(k.data()) for k in QtGui.QImageReader.supportedImageFormats()}
-    covers = {b"jpeg", b"png"} <= kinds      # for the covers in song files
+    covers = {b"jpeg", b"png", b"webp"} <= kinds and not snail("#FFFFFF", 64).isNull()     # and what is there without one
     safe = updates.secure()                  # needed to ask GitHub for new versions
     ok = (safe and covers and out is not None and out.shape[1] > 44100 and ICON.exists() and sound == "ok" and font
           and looks >= 10)

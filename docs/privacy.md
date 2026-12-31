@@ -33,6 +33,8 @@ The links under *About and privacy* open in your browser. From then on the priva
 Sloreba asks GitHub whether there is a new version. GitHub then sees your internet address, as with any website.
 Nothing about you or your music is sent.
 
+Your favourites, playlists, lyrics you added, sounds and settings are kept in files on your computer.
+
 ## Children
 
 Sloreba is not made for children in particular, and collects nothing from anyone.

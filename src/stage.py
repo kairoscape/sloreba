@@ -104,7 +104,11 @@ class Ring(QtWidgets.QWidget):
         ahead.setAlphaF(0.42)
         n = self.BARS if self._levels is None else len(self._levels)
         width = min(3.0, 2 * math.pi * inner / n * 0.42)
-        for i in range(n):
+        bars = range(n)
+        if max(area.width(), area.height()) < self.outer / 2:         # the knob has moved: only the few bars there
+            some = round(self._at(area.center()) * n)
+            bars = {(some + i) % n for i in range(-1 - n // 12, 2 + n // 12)}
+        for i in bars:
             v = 0.1 if self._levels is None else max(0.1, float(self._levels[i]))
             a, b = self._spot(i / n, inner), self._spot(i / n, inner + max(3.0, most * v ** 1.25))
             if not QtCore.QRectF(a, b).normalized().adjusted(-3, -3, 3, 3).intersects(area):

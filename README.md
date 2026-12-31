@@ -8,14 +8,17 @@
   <img src="docs/dark.png" alt="The Sloreba window, playing a folder of songs">
 </picture>
 
-- Ready-made sounds, or set your own
+<img src="docs/lyrics.png" alt="The words of a song, following it">
+
+- Ready-made sounds, or make and keep your own
 - Plays a whole folder with the same sound
 - Goes on where you stopped, and remembers your last folders
-- Favourites from any folder in one list
+- Playlists, and favourites from any folder in one list
+- Lyrics that follow the song
 - Effects on just part of a song
 - Saves the result as an MP3
 - Moving themes: rain on the window, snow, fireflies, a night sky
-- The song's own cover, faint in the player
+- The song's cover fills the window, or your own pictures do
 - Floating player and system tray
 - Works offline: no account, no ads, no tracking
 

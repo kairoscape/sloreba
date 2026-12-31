@@ -26,11 +26,25 @@
 - **Larger text fits,** and the app no longer starts in white.
 - **When something goes wrong,** it says so and goes on: with broken songs, and when the app couldn't start.
 
-## Unreleased
+## 0.14.0 (2026-12-31)
 
+The player looks new, and does what the phone version does.
+
+- **The song's cover fills the window.** The wave is a ring around a clear window in the middle; drag along it to jump.
+- **Everything is in the middle,** and the sound buttons and sliders lie on the picture instead of in boxes.
+- **Lyrics:** give a song its words, from a file, by pasting them or by dropping a file on the window. With an .lrc file
+  each line lights up when it is sung, and a click on a line goes there. Words inside the song's file, or beside it with
+  the same name, are found by themselves.
+- **Your own playlists.** Right-click a song in the list, or use the three dots beside the volume. Sloreba also opens
+  .m3u and .m3u8 playlists of other players.
+- **Your own sounds:** press *Save this sound* and give it a name.
+- **Songs without a cover** get a large snail, or pictures from a folder you choose in Settings.
+- **A sleep timer,** behind the three dots: after 15, 30 or 60 minutes, or after this song.
+- **Play next,** and searching a long list of songs (Ctrl+F).
+- **Black and white is the first theme you see.** If you chose a theme yourself, it stays.
 - **A new logo:** a snail whose shell is the groove of a record around a play sign.
 
-Linux catches up with Windows. Made and measured on Ubuntu 26.04.
+Linux catches up with Windows:
 
 - **About a third less work for the processor** while a slowed song plays, with the same sound.
 - **Media controls.** The song, its cover and the buttons are in the notification area and on the lock screen. Media
