@@ -1,6 +1,6 @@
 # Privacy policy of Sloreba
 
-Valid from 30 December 2026, for Sloreba on Android, Windows and Linux. Made by Kairoscape Innovations.
+Valid from 31 December 2026, for Sloreba on Android, Windows and Linux. Made by Kairoscape Innovations.
 
 **On Android, Sloreba collects nothing, sends nothing and shares nothing.** It has no account, no ads and no trackers,
 and it does not ask Android for the permission to go online.
@@ -16,9 +16,9 @@ and it does not ask Android for the permission to go online.
 
 ## What it keeps
 
-Your favourites, playlists, the last songs and where you stopped, the theme, the sound and the chosen folder are kept on your
+Your favourites, playlists, lyrics you added, the last songs and where you stopped, the theme, the sound and the chosen folder are kept on your
 phone, in the app's own storage. Deleting the app deletes them. If Android's own backup is on, Google keeps a copy of
-the theme, the sound settings, and your favourites and playlists (the names of those songs, not the songs) in your
+the theme, the sound settings, lyrics you added, and your favourites and playlists (the names of those songs, not the songs) in your
 Google account; we never see it.
 
 ## What others do
