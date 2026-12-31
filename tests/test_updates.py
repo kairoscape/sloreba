@@ -506,12 +506,13 @@ class UpdatesTest(unittest.TestCase):
         page = self.page(w)
         pump(seconds=0.1)
         for size in (13, 22):                                # letters are wider on some computers
-            for part in page.findChildren(QtWidgets.QWidget):
-                part.setStyleSheet(f"font-size: {size}px")
+            for text in page.findChildren(QtWidgets.QLabel):
+                text.setStyleSheet(f"font-size: {size}px")
             for state in ("found", "getting", "ready", "waiting", "installing", "failed"):
                 w.updates._set(state)
                 pump(seconds=0.05)
-                self.assertEqual((page.minimumSize(), page.width()), (page.maximumSize(), update_screen.WIDTH), state)
+                self.assertEqual((page.minimumSize(), page.width()), (page.maximumSize(), update_screen.WIDTH),
+                                 (size, state))
         w.updates._set("found")
         if sys.platform != "win32":                          # Windows gives a dialog only that by itself
             self.assertTrue(page.windowFlags() & QtCore.Qt.WindowType.FramelessWindowHint)
