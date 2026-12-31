@@ -342,7 +342,7 @@ class LightWorkTest(unittest.TestCase):
     def test_the_moving_needle_redraws_a_strip_and_only_when_it_moves(self):
         with Sandbox() as box:
             w = box.window(song(box.dir / "a.wav", 60))
-            self.assertTrue(pump(lambda: w._audio is not None and w.wave.width() > 300))
+            self.assertTrue(pump(lambda: w._audio is not None and w.ring.width() > 200))
             w.player.pause()
             pump(seconds=0.4)
             w._ticker.stop()
@@ -351,19 +351,19 @@ class LightWorkTest(unittest.TestCase):
             class Watch(QtCore.QObject):
                 def eventFilter(self, _w, e):  # noqa: N802
                     if e.type() == QtCore.QEvent.Type.Paint:
-                        areas.append(e.rect().width())
+                        areas.append(max(e.rect().width(), e.rect().height()))
                     return False
             watch = Watch()
-            w.wave.installEventFilter(watch)
-            w.wave.set_fraction(0.5)
+            w.ring.installEventFilter(watch)
+            w.ring.set_fraction(0.5)
             self.assertTrue(pump(lambda: bool(areas), 1))
             areas.clear()
-            w.wave.set_fraction(0.5 + 0.1 / w.wave.width())
+            w.ring.set_fraction(0.5 + 0.1 / w.ring.steps())
             pump(seconds=0.05)
             self.assertEqual(areas, [])
-            w.wave.set_fraction(0.5 + 2 / w.wave.width())
+            w.ring.set_fraction(0.5 + 2 / w.ring.steps())
             self.assertTrue(pump(lambda: bool(areas), 1))
-            self.assertLess(max(areas), 14)
+            self.assertLess(max(areas), 64)
 
     def test_looks_less_often_when_nothing_shows(self):
         with Sandbox() as box:

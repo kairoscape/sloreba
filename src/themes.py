@@ -32,7 +32,7 @@ from .scenes import SCENES
 
 KEYS = ("accent", "accent2", "background", "background2", "side", "card", "card2", "panel", "glow", "glow2",
         "text", "muted", "accent_text", "play", "error")
-DEFAULT = "ice"
+DEFAULT = "mono"
 OWN = "own/"                             # what the ids of people's own themes start with
 LARGEST = 64 * 1024                      # bytes; a theme is a handful of lines
 

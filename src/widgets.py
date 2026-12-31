@@ -7,7 +7,6 @@ from html import escape
 import numpy as np
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
-from . import cover
 from .app import ROOT
 from .compact import part
 from .themes import Theme
@@ -27,6 +26,14 @@ def set_theme(theme: Theme, light: bool) -> str:
     """Switch to these colours; returns the stylesheet to apply."""
     C.clear()
     C.update(theme.palette(light))
+    # Black and white only: thin outlines then, instead of areas in between, which would be grey.
+    C["plain"] = C["accent"] == C["play"] and C["canvas_top"] == C["canvas_low"]
+    if C["plain"]:
+        C.update(surface_hi="transparent", chip_edge=C["off"], chip_on_bg=C["accent"], chip_on_ink=C["accent_text"],
+                 chip_on_edge=C["accent"], playing_bg="transparent", menu=C["canvas_top"], bg=C["canvas_top"], side="transparent",
+                 line=C["off"])
+    else:
+        C.update(chip_edge="transparent", chip_on_ink=C["text"])
     return make_style(C)
 
 
@@ -44,7 +51,7 @@ QLabel[role="good"] {{ color: {c['accent']}; }}
 QLabel[role="error"] {{ color: {c['error']}; }}
 
 QPushButton {{
-    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 15px; padding: 6px 14px; min-height: 18px;
+    background: {c['surface_hi']}; border: 1px solid {c['chip_edge']}; border-radius: 15px; padding: 6px 14px; min-height: 18px;
 }}
 QPushButton:hover {{ background: {c['hover']}; }}
 QPushButton:focus {{ border-color: {c['accent']}; }}
@@ -63,7 +70,7 @@ QPushButton[kind="link"]:hover {{ color: {c['text']}; }}
 QPushButton[kind="link"]:focus {{ text-decoration: underline; }}
 QPushButton[kind="chip"] {{ padding: 7px 12px; border-radius: 16px; color: {c['text']}; }}
 QPushButton[kind="chip"]:checked {{
-    background: {c['chip_on_bg']}; border-color: {c['chip_on_edge']}; font-weight: 700;
+    background: {c['chip_on_bg']}; border-color: {c['chip_on_edge']}; color: {c['chip_on_ink']}; font-weight: 700;
 }}
 QPushButton[kind="chip"]:focus {{ border-color: {c['text']}; }}
 
@@ -75,16 +82,16 @@ QProgressBar {{ background: {c['groove']}; border: none; border-radius: 3px; min
 QProgressBar::chunk {{ background: {c['accent']}; border-radius: 3px; }}
 
 QLineEdit, QDoubleSpinBox, QComboBox {{
-    background: {c['surface_hi']}; border: 1px solid transparent; border-radius: 12px; padding: 8px 12px;
+    background: {c['surface_hi']}; border: 1px solid {c['chip_edge']}; border-radius: 12px; padding: 8px 12px;
     selection-background-color: {c['accent']}; selection-color: {c['accent_text']};
 }}
 QLineEdit:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
 /* No arrows. Asking Qt for "no buttons" instead leaves the number one pixel of room. */
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {c['menu']}; selection-background-color: {c['chip_on_bg']}; border: none; }}
-QFrame#update {{ background: {c['chip_on_bg']}; border: 1px solid {c['chip_on_edge']}; border-radius: 20px; }}
-QFrame#editor {{ background: {c['surface_hi']}; border-radius: 14px; }}
+QComboBox QAbstractItemView {{ background: {c['menu']}; selection-background-color: {c['chip_on_bg']}; selection-color: {c['chip_on_ink']}; border: none; }}
+QFrame#update {{ background: {c['menu'] if c['plain'] else c['chip_on_bg']}; border: 1px solid {c['chip_on_edge']}; border-radius: 20px; }}
+QFrame#editor {{ background: {c['surface_hi']}; border: 1px solid {c['chip_edge']}; border-radius: 14px; }}
 QFrame#editor QLineEdit, QFrame#editor QDoubleSpinBox, QFrame#editor QComboBox {{ padding: 5px 8px; }}
 QFrame#editor QDoubleSpinBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
 
@@ -98,7 +105,7 @@ QToolTip {{ background: {c['menu']}; color: {c['text']}; border: 1px solid {c['l
 QListWidget {{ background: transparent; border: none; outline: none; }}
 QListWidget::item {{ border-radius: 10px; }}
 QListWidget::item:hover {{ background: {c['surface_hi']}; }}
-QListWidget::item:selected {{ background: {c['chip_on_bg']}; color: {c['text']}; }}
+QListWidget::item:selected {{ background: {c['chip_on_bg'] if not c['plain'] else c['hover']}; color: {c['text']}; }}
 QListWidget#tracks::item:selected {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
 QScrollBar::handle:vertical {{ background: {c['groove']}; border-radius: 4px; min-height: 30px; }}
@@ -201,49 +208,21 @@ class Toggle(QtWidgets.QCheckBox):
 
 
 class Panel(QtWidgets.QFrame):
-    """A sheet of glass: see-through, a hairline edge, and light caught along the top."""
+    """A sheet of glass: see-through, a hairline edge, and light caught along the top. "bare": only there to hold
+    things together, until a file is held over it."""
 
     def __init__(self, kind: str = "panel", radius: int = 22, parent=None) -> None:
         super().__init__(parent)
         self.kind, self.radius = kind, radius
         self.lit = False                         # a file is held over the window
-        self._cover: QtGui.QImage | None = None
-        self._drawn: tuple | None = None         # (what for, the finished sheet with the cover on it)
-
-    def set_cover(self, image: QtGui.QImage | None) -> None:
-        """The song's cover, faded into the glass."""
-        if image is not self._cover:
-            self._cover, self._drawn = image, None
-            self.update()
 
     def set_lit(self, on: bool) -> None:
         self.lit = on
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if self._cover is None or self.lit:
+        if self.kind != "bare" or self.lit:
             self._sheet(QtGui.QPainter(self), event.rect())
-            return
-        dpr = self.devicePixelRatioF()
-        key = (self.size(), dpr, C["key"])
-        if self._drawn is None or self._drawn[0] != key:             # once for a song and size, then only copied
-            sheet = QtGui.QPixmap(self.size() * dpr)
-            sheet.setDevicePixelRatio(dpr)
-            sheet.fill(QtCore.Qt.GlobalColor.transparent)
-            p = QtGui.QPainter(sheet)
-            self._sheet(p, self.rect())
-            picture = cover.faded(self._cover, self.width() / max(1, self.height()), C["light"])
-            brush = QtGui.QBrush(picture)
-            brush.setTransform(QtGui.QTransform.fromScale(self.width() / picture.width(),
-                                                          self.height() / picture.height()))
-            p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            p.setPen(QtCore.Qt.PenStyle.NoPen)
-            p.setBrush(brush)
-            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), self.radius - 1, self.radius - 1)
-            p.end()
-            self._drawn = (key, sheet)
-        area = QtCore.QRectF(event.rect())
-        QtGui.QPainter(self).drawPixmap(area, self._drawn[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
 
     def _sheet(self, p: QtGui.QPainter, area: QtCore.QRect) -> None:
         r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -253,7 +232,7 @@ class Panel(QtWidgets.QFrame):
             fill.setColorAt(1, QtGui.QColor(C["hero_low"]))
             fill = QtGui.QBrush(fill)
         else:
-            fill = QtGui.QBrush(QtGui.QColor(C["panel"]))
+            fill = QtGui.QBrush(QtGui.QColor(C["panel"] if self.kind != "bare" else "transparent"))
         m = self.radius
         if self.rect().adjusted(m, 2, -m, -2).contains(area):              # the waveform's needle has moved:
             p.fillRect(area, fill)                                         # no edges here
@@ -343,7 +322,8 @@ class PlayButton(QtWidgets.QAbstractButton):
         halo.setAlphaF(0.30 if over else 0.22 if self.playing else 0.10)
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         p.setBrush(halo)
-        p.drawEllipse(c, 33.5, 33.5)
+        if not C["plain"] or over:
+            p.drawEllipse(c, 33.5, 33.5)
         size = 27.5 if self.isDown() else 29
         p.setBrush(QtGui.QColor(C["play"] if self.isEnabled() else C["off"]))
         p.drawEllipse(c, size, size)
@@ -427,6 +407,10 @@ _ICONS = {
                 '<path d="M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z"/>',
     "heart": '<path d="M12 20.3C7 16.4 3.2 13.1 3.2 9.2A4.7 4.7 0 0 1 7.9 4.5c1.7 0 3.2.9 4.1 2.3'
              '.9-1.4 2.4-2.3 4.1-2.3A4.7 4.7 0 0 1 20.8 9.2c0 3.9-3.8 7.2-8.8 11.1z"/>',
+    "lyrics": '<path d="M4 6h16M4 11h11M4 16h16M4 21h8"/>',
+    "more": '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/>',
+    "song": '<path d="M9 18V6l11-2.500v12M9 18a2.700 2.700 0 1 1-5.400 0a2.700 2.700 0 0 1 5.400 0zM20 15.500a2.700 2.700 0 1 1-5.400 0a2.700 2.700 0 0 1 5.400 0z"/>',
+    "search": '<path d="M10.500 4a6.500 6.500 0 1 0 0 13a6.500 6.500 0 0 0 0-13zM15.300 15.300L20.500 20.500"/>',
     "down": '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
     "update": '<path d="M12 4v11M7 10.5l5 5 5-5M5.5 20h13"/>',
     "tick": '<path d="M5.5 12.5l4.5 4.500 8.500-9.500"/>',
@@ -872,10 +856,11 @@ class SliderRow(QtWidgets.QWidget):
 
 
 class FlowLayout(QtWidgets.QLayout):
-    """Wraps children onto new lines (for the preset chips)."""
+    """Wraps children onto new lines (for the preset chips). middle: each line in the middle."""
 
-    def __init__(self, parent=None, spacing: int = 8) -> None:
+    def __init__(self, parent=None, spacing: int = 8, middle: bool = False) -> None:
         super().__init__(parent)
+        self._middle = middle
         self._items: list[QtWidgets.QLayoutItem] = []
         self._spacing = spacing
         self.setContentsMargins(0, 0, 0, 0)
@@ -912,16 +897,30 @@ class FlowLayout(QtWidgets.QLayout):
         return s
 
     def _layout(self, rect, dry: bool) -> int:
-        x, y, line = rect.x(), rect.y(), 0
+        lines: list[list] = [[]]
+        x = 0
         for it in self._items:
-            hint = it.sizeHint()
-            if x + hint.width() > rect.right() + 1 and line > 0:
-                x, y, line = rect.x(), y + line + self._spacing, 0
-            if not dry:
-                it.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
-            x += hint.width() + self._spacing
-            line = max(line, hint.height())
-        return y + line - rect.y()
+            if it.isEmpty():                                 # hidden
+                continue
+            wide = it.sizeHint().width()
+            if lines[-1] and x + wide > rect.width():
+                lines.append([])
+                x = 0
+            lines[-1].append(it)
+            x += wide + self._spacing
+        y = rect.y()
+        for line in lines:
+            hints = [it.sizeHint() for it in line]
+            high = max((h.height() for h in hints), default=0)
+            x = rect.x()
+            if self._middle:
+                x += max(0, rect.width() - sum(h.width() + self._spacing for h in hints) + self._spacing) // 2
+            for it, hint in zip(line, hints):
+                if not dry:
+                    it.setGeometry(QtCore.QRect(QtCore.QPoint(x, y + (high - hint.height()) // 2), hint))
+                x += hint.width() + self._spacing
+            y += high + self._spacing
+        return y - self._spacing - rect.y()
 
 
 def fmt_precise(seconds: float) -> str:
