@@ -7,6 +7,7 @@
 - **After an update the music goes on by itself** if it was playing, on Windows too.
 - **The window with what is new** opens in the middle of Sloreba again. On GNOME it opened too low, with its buttons
   below the screen.
+- **Lyrics you add while a song is just opening** stay on the screen.
 - **The small windows** are as large as what is in them, and can no longer be blown up to the whole screen.
 
 ## Android 1.1.0 (not released yet)

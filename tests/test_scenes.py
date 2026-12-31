@@ -53,6 +53,7 @@ class PictureTest(unittest.TestCase):
 
     def test_the_previews_differ(self):
         app()
+        C.update(find(themes.DEFAULT).palette(False))
         seen = set()
         for name in scenes.SCENES:
             swatch = Swatch(find(name), False)

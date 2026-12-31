@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import unittest
 from unittest import mock
 
@@ -97,6 +98,24 @@ class SongTest(unittest.TestCase):
         self.assertTrue(w.ring.isVisible() and w.controls.isVisible() and not w.reading)
         w._remove_lyrics()
         self.assertTrue(pump(lambda: w._words is None))
+
+    def test_words_given_while_it_still_looks_stay(self):
+        go, looked = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+
+        def of(*_args):
+            go.wait(10)
+            looked.set()
+            return None, False
+        lrc = self.box.dir / "x.lrc"
+        lrc.write_text("[00:01.00]Mine")
+        with mock.patch("src.lyrics.of", of):
+            w = self.open()
+            w._open(str(lrc))
+            go.set()
+            self.assertTrue(pump(looked.is_set))
+            pump(seconds=0.1)
+        self.assertTrue(w.reading and w._words_mine)
 
     def test_pasted(self):
         w = self.open()

@@ -395,6 +395,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._layer: tuple | None = None             # (what for, the picture with the ring's window in it)
         self._words: lyrics.Lyrics | None = None
         self._words_mine = False                     # given by the owner: these can be taken away
+        self._words_turn = 0
         self._sleep: float | str = 0.0               # when the music stops, "song": after this one, 0: it doesn't
         self._sleeping = QtCore.QTimer(self, interval=150)      # turning the sound down
         self._sleeping.timeout.connect(self._softer)
@@ -1085,15 +1086,17 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
     def _find_words(self) -> None:
         path, title, artist, seconds = self._path, self._title, self._artist, self._song_length()
         self._take_words(None, False)
+        turn = self._words_turn
 
         def found(result: tuple) -> None:
-            if path == self._path and not self._closing:
+            if turn == self._words_turn and not self._closing:   # not another song or words given meanwhile
                 self._take_words(*result)
 
         run_worker(lambda _progress, _cancelled: lyrics.of(path, title, artist, seconds), found, lambda _msg: None)
 
     def _take_words(self, words: lyrics.Lyrics | None, mine: bool) -> None:
         self._words, self._words_mine = words, mine
+        self._words_turn += 1
         self.words.set_lyrics(words)
         self.words.set_seconds(self.player.position_seconds)
         self._sync_reading()
