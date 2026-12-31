@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import tarfile
 import threading
 import time
 import unittest
@@ -20,7 +23,7 @@ from src.settings_window import SettingsDialog
 
 from .fakes import Sandbox, app, pump
 
-START = updates._start                        # the real one: the tests below replace it
+START, HOW = updates._start, updates._how    # the real ones: the tests below replace them
 SETUP = b"MZ pretend installer " * 20000
 NOTES = """Sloreba now sings.\r
 \r
@@ -96,11 +99,10 @@ class UpdatesTest(unittest.TestCase):
         self.started: list[Path] = []
         self.pages: list[bool] = []
         self.folder = self.box.dir / "update"
-        self.on_windows = True
+        self.how, self.installer = "setup", mock.Mock(**{"poll.return_value": None})
         for name, value in {
             "LATEST": self.hub.address + "/latest", "FILE": self.hub.address + "/file/{0}", "SOON": 0,
-            "_folder": lambda: self.folder, "can_install": lambda: self.on_windows,
-            "_start": lambda path: self.started.append((path, path.read_bytes())),
+            "_folder": lambda: self.folder, "_how": lambda: self.how, "_start": self._start,
             "open_page": lambda: self.pages.append(True),
         }.items():
             for module in (updates, update_screen):
@@ -108,6 +110,10 @@ class UpdatesTest(unittest.TestCase):
                     p = mock.patch.object(module, name, value)
                     p.start()
                     self.addCleanup(p.stop)
+
+    def _start(self, path: Path):
+        self.started.append((path, path.read_bytes()))
+        return self.installer
 
     def window(self, answer: str = "on"):
         if answer:
@@ -235,6 +241,91 @@ class UpdatesTest(unittest.TestCase):
         (command,), how = popen.call_args
         self.assertEqual(command, [str(self.box.dir / "Setup.exe"), "/SILENT", "/NORESTART", "/REOPEN=1"])
         self.assertEqual(how["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+    def test_an_installer_that_gives_up_is_said(self):
+        w = self.found()
+        w.update_card.yes.click()
+        self.assertTrue(pump(lambda: w.updates.state == "ready"))
+        w.update_card.yes.click()
+        pump(seconds=1.3)
+        self.assertEqual(w.updates.state, "installing")      # it is still at work
+        self.installer.poll.return_value = 1
+        self.assertTrue(pump(lambda: w.updates.state == "failed", 3))
+
+    # --- Linux ---------------------------------------------------------------------------------
+    def test_every_kind_of_copy_gets_its_own_file(self):
+        for self.how, name in (("setup", "Sloreba-Setup-9.1.0.exe"), ("folder", "Sloreba-9.1.0-linux-x86_64.tar.gz"),
+                               ("appimage", "Sloreba-9.1.0-x86_64.AppImage"), ("", "")):
+            assets = [{"name": n.format("9.1.0"), "size": i, "digest": "sha256:" + str(i) * 64}
+                      for i, n in enumerate(updates.FILES.values(), 1)]
+            release = updates._read(json.dumps({"tag_name": "v9.1.0", "assets": assets}).encode())
+            size = {a["name"]: a["size"] for a in assets}.get(name, 0)
+            self.assertEqual((updates._file_name("9.1.0"), release["size"]), (name, size))
+            self.assertEqual(release["sha256"], str(size) * 64 if size else "")
+
+    @unittest.skipIf(sys.platform == "win32", "Linux only")
+    def test_which_copies_on_linux_update_themselves(self):
+        home, mount = self.box.dir / "home", self.box.dir / "mount"
+        app_file, command = home / ".local/share/sloreba/app/sloreba", home / ".local/bin/sloreba"
+        inside, image = mount / "usr/lib/sloreba/sloreba", self.box.dir / "Sloreba.AppImage"
+        for path in (app_file, command, inside, image):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+        ours = {"APPIMAGE": str(image), "APPDIR": str(mount)}
+        for file, env, how in ((app_file, {}, "folder"), (inside, ours, "appimage"), (inside, {}, ""),
+                               (app_file, ours, "folder")):  # started from another AppImage
+            env = {"HOME": str(home), "XDG_DATA_HOME": ""} | env
+            with mock.patch.object(sys, "_MEIPASS", "x", create=True), mock.patch.object(sys, "executable", str(file)), \
+                    mock.patch.dict(os.environ, env):
+                self.assertEqual(HOW(), how, (file, env))
+        self.assertEqual(HOW(), "")                          # from source
+
+    def linux(self, how: str, download: Path, opens: Path, open_still: bool) -> int:
+        """Run the real script. open_still: the old copy didn't close."""
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        return subprocess.run(["sh", "-c", updates.INSTALL[how], "sh", str(download),
+                               str(os.getpid() if open_still else gone.pid), str(opens), str(self.box.dir / "un packed")],
+                              stderr=subprocess.DEVNULL, timeout=20).returncode
+
+    @staticmethod
+    def script(path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n" + text)
+        path.chmod(0o755)
+        return path
+
+    @unittest.skipIf(sys.platform == "win32", "Linux only")
+    def test_the_folder_is_unpacked_installed_and_opened_again(self):
+        d = self.box.dir / "my songs"
+        opens = self.script(d / "sloreba", f'echo opened >> "{d}/log"\n')
+        for code, open_still, said in ((0, False, "installed\nopened\n"), (1, True, "installed\n"),
+                                       (1, False, "installed\nopened\n")):       # failed after closing: the old one
+            (d / "log").unlink(missing_ok=True)
+            self.script(d / "new/Sloreba-99.1.0/install.sh", f'echo installed >> "{d}/log"\nexit {code}\n')
+            with tarfile.open(d / "new.tar.gz", "w:gz") as tar:
+                tar.add(d / "new/Sloreba-99.1.0", "Sloreba-99.1.0")
+            self.assertEqual(self.linux("folder", d / "new.tar.gz", opens, open_still), int(open_still))
+            self.assertEqual((d / "log").read_text(), said)
+            self.assertFalse((self.box.dir / "un packed").exists())
+        (d / "new.tar.gz").write_bytes(b"no archive")
+        (d / "log").unlink()
+        self.assertEqual(self.linux("folder", d / "new.tar.gz", opens, True), 1)
+        self.assertFalse((d / "log").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "Linux only")
+    def test_the_appimage_is_replaced_where_it_is(self):
+        d = self.box.dir / "my apps"
+        new = self.script(d / "new", f'echo new "$@" >> "{d}/log"\n')
+        new.chmod(0o644)                                     # as downloaded
+        for code, log in ((0, "old --quit\nnew\n"), (3, "old --quit\n")):
+            (d / "log").unlink(missing_ok=True)
+            old = self.script(d / "Sloreba.AppImage", f'echo old "$@" >> "{d}/log"\nexit {code}\n')
+            self.assertEqual(self.linux("appimage", new, old, code != 0), 1 if code else 0)
+            self.assertEqual((d / "log").read_text(), log)
+            self.assertEqual(old.read_bytes() == new.read_bytes(), code == 0)
+            self.assertTrue(os.access(old, os.X_OK))
+            self.assertFalse((d / "Sloreba.AppImage.new").exists())
 
     def test_a_wrong_file_is_never_started(self):
         cases = {"changed": SETUP[:-1] + b"!", "short": SETUP[:5000], "long": SETUP + b"more", "empty": b""}
@@ -369,7 +460,7 @@ class UpdatesTest(unittest.TestCase):
         self.assertTrue(pump(lambda: self.started))
 
     def test_elsewhere_it_opens_the_download_page(self):
-        self.on_windows = False
+        self.how = ""
         w = self.found()
         self.assertEqual(w.update_card.yes.text(), "Download")
         w.update_card.yes.click()
@@ -407,6 +498,19 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual((page.yes.text(), page.bar.isHidden()), ("Restart Sloreba", True))
         page.yes.click()
         self.assertTrue(pump(lambda: self.started))
+
+    def test_small_windows_have_one_size_and_only_a_close_button(self):
+        w = self.found()
+        w.update_card.news.click()
+        page = self.page(w)
+        pump(seconds=0.1)
+        self.assertEqual((page.minimumSize(), page.width()), (page.maximumSize(), update_screen.WIDTH))
+        if sys.platform != "win32":                          # Windows gives a dialog only that by itself
+            self.assertTrue(page.windowFlags() & QtCore.Qt.WindowType.FramelessWindowHint)
+            strip = page.layout().menuBar()
+            self.assertEqual((strip.title.text(), strip.width()), ("New version", page.width()))
+            strip.close_btn.click()
+            self.assertFalse(page.isVisible())
 
     def test_skipping_on_the_page(self):
         w = self.found()

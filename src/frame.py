@@ -13,10 +13,10 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import scenes
 from .desktop import desktop
-from .widgets import C, IconButton, draw_icon
+from .widgets import C, IconButton, draw_icon, plain, set_role
 
 STRIP = 44                       # height of the strip at the top that moves the window
-FADE = 240                               # milliseconds from one song\'s picture to the next
+FADE = 240                               # milliseconds from one song's picture to the next
 EDGE = 5                         # how close to the edge resizing starts
 Flag = QtCore.Qt.WindowType
 
@@ -113,6 +113,55 @@ class WindowButtons(QtWidgets.QWidget):
     def sync(self) -> None:
         big = self._window.isMaximized()
         self.max_btn.set_state("win_restore" if big else "win_max", "Restore" if big else "Maximise")
+
+
+class _Strip(QtWidgets.QWidget):
+    """The top of a small window: its title, and a close button. Drag it to move the window."""
+
+    ROUND = 12
+
+    def __init__(self, dialog: QtWidgets.QDialog) -> None:
+        super().__init__()
+        self._dialog = dialog
+        self.setFixedHeight(STRIP)
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(STRIP + 4, 0, 4, 0)              # as much on both sides: the title is in the middle
+        self.title = set_role(plain(dialog.windowTitle()), "role", "album")
+        self.title.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.close_btn = IconButton("close", "Close", STRIP)
+        self.close_btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.close_btn.clicked.connect(dialog.reject)
+        row.addWidget(self.title, 1)
+        row.addWidget(self.close_btn)
+        dialog.windowTitleChanged.connect(self.title.setText)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)          # round corners
+        dialog.installEventFilter(self)
+
+    def eventFilter(self, dialog, event) -> bool:  # noqa: N802
+        if event.type() != QtCore.QEvent.Type.Paint or dialog is not self._dialog:
+            return False
+        p = QtGui.QPainter(dialog)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setBrush(QtGui.QColor(C["bg"]))
+        p.setPen(QtGui.QColor(C["line"]))
+        p.drawRoundedRect(QtCore.QRectF(dialog.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.ROUND, self.ROUND)
+        return True
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._dialog.windowHandle().startSystemMove()
+
+
+def keep_small(dialog: QtWidgets.QDialog) -> None:
+    """A dialog that is as large as what is in its layout, with only a close button. With only the width fixed,
+    GNOME opens a dialog with its top in the middle of the window, and its buttons end up below the screen.
+    The title bar that Qt draws there offers to maximise it whatever we say, so elsewhere than on Windows it
+    gets a strip of ours."""
+    lay = dialog.layout()
+    lay.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetFixedSize)
+    if sys.platform != "win32":
+        dialog.setWindowFlags(Flag.Dialog | Flag.FramelessWindowHint)
+        lay.setMenuBar(_Strip(dialog))                          # above what is in the layout, outside its margins
 
 
 class _Grip(QtWidgets.QWidget):

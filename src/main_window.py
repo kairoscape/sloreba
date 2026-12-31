@@ -43,7 +43,7 @@ from .audio_io import (
     worth_preparing,
 )
 from .dsp import DEFAULT_FADE, EFFECTS, PRESETS, Moment, Params
-from .frame import STRIP, GlassWindow, WindowButtons, title_bar_dark
+from .frame import STRIP, GlassWindow, WindowButtons, keep_small, title_bar_dark
 from .linux import LINUX, give_back_memory
 from .media_keys import MediaKeys
 from .mpris import LOOPS, MediaControls
@@ -1217,6 +1217,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle(title)
         lay = QtWidgets.QVBoxLayout(dialog)
+        keep_small(dialog)
         lay.setContentsMargins(24, 22, 24, 18)
         lay.setSpacing(16)
         edit = QtWidgets.QLineEdit()

@@ -17,7 +17,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import scenes, settings, themes
 from .app import NAME, VERSION
 from .audio_io import pretty_dir
-from .frame import title_bar_dark
+from .frame import keep_small, title_bar_dark
 from .themes import Theme
 from .updates import Updates, newer
 from .widgets import C, ElidedLabel, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
@@ -137,6 +137,7 @@ class SettingsDialog(Dialog):
         self.setWindowTitle("Settings")
         self._current, self._wear, self._keep, self._set_mode = current, wear, keep, set_mode
         lay = QtWidgets.QVBoxLayout(self)
+        keep_small(self)
         lay.setContentsMargins(28, 24, 28, 20)
         lay.setSpacing(8)
 
@@ -463,6 +464,7 @@ class ThemeEditor(Dialog):
         self._settled: dict[str, str] = {}
 
         lay = QtWidgets.QVBoxLayout(self)
+        keep_small(self)
         lay.setContentsMargins(28, 24, 28, 20)
         lay.setSpacing(14)
         self.name = QtWidgets.QLineEdit("" if new else start.name)

@@ -2,8 +2,8 @@
 is in update_screen.py.
 
 There is no server of our own. GitHub sees the computer's internet address, as with any website, and
-nothing else is sent. The installed Windows app can fetch and start the new installer itself;
-everything else (portable, Linux, from source) opens the download page.
+nothing else is sent. A copy that was installed, on Windows or Linux, and an AppImage fetch the new version
+and put it in place themselves; the portable zip and a copy from source open the download page.
 """
 
 from __future__ import annotations
@@ -24,15 +24,18 @@ from PySide6 import QtCore, QtGui, QtNetwork
 
 from . import settings
 from .about import log_folder
-from .app import NAME, URL, VERSION
+from .app import NAME, SLUG, URL, VERSION
 
 LATEST = URL.replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest"
 PAGE = f"{URL}/releases/latest"
-FILE = f"{URL}/releases/download/v{{0}}/{NAME}-Setup-{{0}}.exe"
+FILE = f"{URL}/releases/download/v{{0}}/{{1}}"
+FILES = {"setup": f"{NAME}-Setup-{{0}}.exe", "folder": f"{NAME}-{{0}}-linux-x86_64.tar.gz",
+         "appimage": f"{NAME}-{{0}}-x86_64.AppImage"}
 A_DAY = 24 * 3600
 AN_HOUR = 3600 * 1000                        # milliseconds
 SOON = 10_000                                # after starting: the first song goes first
 NOTES = 8000                                 # letters of release notes worth keeping
+PATIENCE = 180                               # seconds for the installer to close this copy
 MOST = 1 << 20                               # bytes of an answer from GitHub worth reading (normally 10 kB)
 
 
@@ -46,10 +49,32 @@ def newer(version: str, than: str = VERSION) -> bool:
     return a is not None and b is not None and a > b
 
 
+def _how() -> str:
+    """Which of FILES updates this copy. "" if none does: the portable one has no uninstaller, for example."""
+    if not hasattr(sys, "_MEIPASS"):
+        return ""
+    here = Path(sys.executable).resolve()
+    if sys.platform == "win32":
+        return "setup" if here.with_name("unins000.exe").exists() else ""
+    image, inside = os.environ.get("APPIMAGE", ""), os.environ.get("APPDIR", "")
+    # Another AppImage that started us, such as a terminal, leaves its own names in there.
+    if image and inside and here.is_relative_to(Path(inside).resolve()):
+        return "appimage" if os.access(image, os.W_OK) and os.access(Path(image).parent, os.W_OK) else ""
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return "folder" if here == (data / SLUG / "app" / SLUG).resolve() and _command().exists() else ""
+
+
+def _command() -> Path:
+    """What install.sh makes for starting the app."""
+    return Path.home() / ".local" / "bin" / SLUG
+
+
 def can_install() -> bool:
-    """Only the installed Windows app has an installer to update it: the portable one has no uninstaller."""
-    return (sys.platform == "win32" and hasattr(sys, "_MEIPASS")
-            and Path(sys.executable).with_name("unins000.exe").exists())
+    return bool(_how())
+
+
+def _file_name(version: str) -> str:
+    return FILES[how].format(version) if (how := _how()) else ""
 
 
 def secure() -> bool:
@@ -67,7 +92,9 @@ def _folder() -> Path:
 def _clear_folder() -> None:
     """Remove installers that have done their work. One for a later version waits until it is wanted."""
     for path in _folder().glob("*"):
-        if not newer(path.stem.rpartition("-")[2]):
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)             # unpacked, and then the power went
+        elif not (m := re.search(r"-(\d+\.\d+\.\d+)[-.]", path.name)) or not newer(m[1]):
             try:
                 path.unlink()
             except OSError:
@@ -109,6 +136,8 @@ class Updates(QtCore.QObject):
         if self.on:
             self._show_found()
         self._path: Path | None = None       # the installer, once it is here
+        self._installer: subprocess.Popen | None = None          # and while it is at work
+        self._until = 0.0
         self._timer = QtCore.QTimer(self)
         self._timer.setTimerType(QtCore.Qt.TimerType.VeryCoarseTimer)
         self._timer.timeout.connect(self._maybe_look)
@@ -301,7 +330,7 @@ class Updates(QtCore.QObject):
             return
         self._keep(release)
         self.size = release["size"]
-        path = _folder() / f"{NAME}-Setup-{self.version}.exe"
+        path = _folder() / _file_name(self.version)
         if _checksum(path) == release["sha256"]:                # fetched earlier
             self._path = path
             self._set("ready")
@@ -313,7 +342,7 @@ class Updates(QtCore.QObject):
             self._failed(str(exc))
             return
         digest = hashlib.sha256()
-        reply = self._get(FILE.format(self.version))
+        reply = self._get(FILE.format(self.version, path.name))
 
         def more() -> None:
             if reply is not self._reply:
@@ -356,7 +385,10 @@ class Updates(QtCore.QObject):
     def install(self) -> None:
         """The installer closes this app, replaces it and opens it again. Only after a click: the music stops."""
         if self.state == "installing":
-            self._failed("the installer didn't close this copy")
+            if self._installer.poll() is None and time.monotonic() < self._until:
+                self._again.start(1000)
+            else:
+                self._failed("the installer didn't close this copy")
             return
         if self._busy():
             self._again.start(1000)
@@ -364,12 +396,13 @@ class Updates(QtCore.QObject):
                 self._set("waiting")
             return
         try:
-            _start(self._path)
+            self._installer = _start(self._path)
         except OSError as exc:
             self._failed(str(exc))
             return
         self._set("installing")
-        self._again.start(120_000)
+        self._until = time.monotonic() + PATIENCE
+        self._again.start(1000)
 
     def stop(self) -> None:
         """The app is closing."""
@@ -387,7 +420,7 @@ def _read(answer: bytes) -> dict | None:
         version = release["tag_name"].removeprefix("v")
         if _numbers(version) is None:
             return None
-        setup = next((a for a in release["assets"] if a["name"] == f"{NAME}-Setup-{version}.exe"), {})
+        setup = next((a for a in release["assets"] if a["name"] == _file_name(version)), {})
         checksum = re.fullmatch(r"sha256:([0-9a-f]{64})", setup.get("digest") or "")
         return {"version": version, "notes": str(release.get("body") or "")[:NOTES],
                 "size": int(setup.get("size") or 0), "sha256": checksum[1] if checksum else ""}
@@ -395,12 +428,38 @@ def _read(answer: bytes) -> dict | None:
         return None
 
 
-def _start(installer: Path) -> None:
+# For sh. $1 is the download, $2 this process, $3 what opens the app, $4 a place to unpack. The slow part comes
+# first, while the music still plays. If a step fails, the old copy is still there: it goes on, or opens again.
+_AGAIN = """
+kill -0 "$2" 2>/dev/null && exit 1
+exec "$3"
+"""
+INSTALL = {
+    "folder": """
+rm -rf "$4"
+mkdir -p "$4" && tar -xzf "$1" -C "$4" --strip-components=1 && bash "$4/install.sh" || echo "update: failed" >&2
+rm -rf "$4"
+""" + _AGAIN,
+    "appimage": """
+cp "$1" "$3.new" && chmod --reference="$3" "$3.new" && "$3" --quit && mv -f "$3.new" "$3" || echo "update: failed" >&2
+rm -f "$3.new"
+""" + _AGAIN,
+}
+
+
+def _start(installer: Path) -> subprocess.Popen:
+    env = os.environ | {"PYINSTALLER_RESET_ENVIRONMENT": "1"}   # the app it opens is a new one, not our child
+    if sys.platform != "win32":
+        how = _how()
+        opens = os.environ["APPIMAGE"] if how == "appimage" else str(_command())
+        return subprocess.Popen(["sh", "-c", INSTALL[how], "sh", str(installer), str(os.getpid()), opens,
+                                 str(installer.with_name("unpacked"))],
+                                env=env, cwd=str(Path.home()), stdin=subprocess.DEVNULL, start_new_session=True)
     import ctypes
 
     ctypes.windll.kernel32.SetDllDirectoryW(None)               # it must not hold on to this app's files
-    env = os.environ | {"PYINSTALLER_RESET_ENVIRONMENT": "1"}   # the app it opens is a new one, not our child
-    subprocess.Popen([str(installer), "/SILENT", "/NORESTART", "/REOPEN=1"], env=env, cwd=str(installer.parent))
+    return subprocess.Popen([str(installer), "/SILENT", "/NORESTART", "/REOPEN=1"], env=env,
+                            cwd=str(installer.parent))
 
 
 def open_page() -> None:

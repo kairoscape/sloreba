@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .app import ICON, MAKER, NAME, ROOT, TAGLINE, URL, VERSION
+from .frame import keep_small
 from .widgets import set_role
 
 
@@ -22,6 +23,7 @@ class AboutDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"About {NAME}")
         lay = QtWidgets.QVBoxLayout(self)
+        keep_small(self)
         lay.setContentsMargins(32, 28, 32, 24)
         lay.setSpacing(6)
         center = QtCore.Qt.AlignmentFlag.AlignCenter
