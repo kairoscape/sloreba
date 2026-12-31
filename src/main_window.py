@@ -1542,12 +1542,14 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
 
     # --- where you were, folders and favourites --------------------------------------------
     def resume(self) -> None:
-        """At the start: the last place, the same song at the same second, ready to play."""
+        """At the start: the last place, the same song at the same second, ready to play. After an update it
+        plays on."""
+        play = self.updates.play_on()
         place = next((p for p in self.places.all() if p.folder or len(self.favourites)), None)
         if place is not None:
             self.loading_label.setText(f"Opening {self._place_name(place.folder)}…")
             self._set_song_state("loading")
-            self._go_to(place, start=False)
+            self._go_to(place, start=play)
 
     def _place_name(self, folder: str) -> str:
         if places.is_list(folder):
@@ -2527,6 +2529,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._ticker.stop()
         self._film.stop()
         self._sleeping.stop()
+        self.updates.closing(self.player.is_playing)
         self.updates.stop()
         if self._exporter is not None:
             self._exporter.cancel_requested = True

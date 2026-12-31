@@ -404,8 +404,19 @@ class Updates(QtCore.QObject):
         self._until = time.monotonic() + PATIENCE
         self._again.start(1000)
 
+    def closing(self, playing: bool) -> None:
+        """The app is closing. If that is for the update, the music goes on in the new version."""
+        if self.state == "installing" and playing:
+            settings.put("updates/played", str(int(time.time())))
+
+    @staticmethod
+    def play_on() -> bool:
+        """Did music play until the update a moment ago? Says so once."""
+        at = settings.get("updates/played")
+        settings.put("updates/played", "")
+        return at.isdecimal() and 0 <= time.time() - int(at) < PATIENCE
+
     def stop(self) -> None:
-        """The app is closing."""
         self._first.stop()
         self._timer.stop()
         self._again.stop()
