@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.1 (not released yet)
+## 0.14.1 (2026-12-31)
 
 - **Linux updates itself.** From this version on, *Update* fetches the new version, checks it and puts it in place, as on
   Windows. That goes for an installed Sloreba and for the AppImage.
