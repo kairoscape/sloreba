@@ -119,7 +119,7 @@ class MovingTest(unittest.TestCase):
         self.wear("rain")
         self.w._film.stop()
         cards = self.w.cards()
-        self.assertEqual(len(cards), 4)
+        self.assertEqual(len(cards), 5)
         scene = scenes.Scene("rain", C)
         whole = self.w.width() * self.w.height()
         for _ in range(40):

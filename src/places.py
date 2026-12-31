@@ -1,8 +1,9 @@
 """Where you were, and the songs you like. Only paths are kept, never copies of songs.
 
-Two small files beside the settings, both plain text:
+A few small files beside the settings, all plain text:
   places.json        the last folders played, and the song and second each one stopped at
   favourites.m3u8    an ordinary playlist, which other players can open too
+  Sloreba/playlists  your own playlists, the same kind of file
 
 A file or folder that isn't there (deleted, or on a disk that isn't connected) stays in them: it may come back.
 """
@@ -17,6 +18,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import settings
+from .app import NAME
 
 MOST = 8                                        # folders remembered
 
@@ -47,7 +49,7 @@ def _write(path: Path, text: str, sure: bool = False) -> bool:
 class Place:
     """Something being played, and how far it got."""
 
-    folder: str                                 # "" is the favourites
+    folder: str                                 # "" is the favourites; or a playlist's file
     whole: bool = True                          # opened as a folder, with the folders in it; or one song's album
     song: str = ""
     at: float = 0.0                             # seconds into the song, at its own speed
@@ -164,6 +166,64 @@ class Favourites:
         self._list, self._was_at = new, was
         self._keys = {_key(p) for p in new}
         return True
+
+
+# --- playlists -----------------------------------------------------------------------------
+LISTS = (".m3u8", ".m3u")
+
+
+def is_list(path: str) -> bool:
+    return path.lower().endswith(LISTS)
+
+
+def lists_folder() -> Path:
+    return settings.folder() / NAME / "playlists"
+
+
+def my_lists() -> list[str]:
+    """Your own playlists, by name."""
+    try:
+        return [str(p) for p in sorted(lists_folder().glob("*.m3u8"), key=lambda p: p.stem.casefold())]
+    except OSError:
+        return []
+
+
+def is_mine(path: str) -> bool:
+    return is_list(path) and _key(os.path.dirname(path)) == _key(str(lists_folder()))
+
+
+def songs_of(path: str) -> list[str] | None:
+    """The songs in a playlist, from Sloreba or another player. None: it can't be read."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", "replace") if path.lower().endswith(".m3u") else data.decode("utf-8", "surrogateescape")
+    top = os.path.dirname(os.path.abspath(path))
+    lines = [line.strip("\r") for line in text.split("\n")]
+    songs = [os.path.normpath(os.path.join(top, x)) for x in lines if x.strip() and not x.startswith("#") and "://" not in x]
+    return list({_key(p): p for p in songs}.values())
+
+
+def store_list(path: str, songs: list[str]) -> bool:
+    if any("\n" in p or "\r" in p for p in songs):
+        return False
+    return _write(Path(path), "\n".join(["#EXTM3U", *songs]) + "\n", sure=True)
+
+
+def new_list(name: str, songs: list[str]) -> str:
+    """Its file, or "" if it couldn't be made. Never over one that is there."""
+    name = "".join(" " if ch in '<>:"/\\|?*' or not ch.isprintable() else ch for ch in name)
+    name = " ".join(name.split())[:60].strip(" .") or "Playlist"
+    if name.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"{d}{n}" for d in ("COM", "LPT") for n in range(1, 10))}:
+        name = f"{name} list"                   # names Windows keeps for itself
+    have = {Path(p).stem.casefold() for p in my_lists()}
+    free = next(n for n in (name, *(f"{name} {i}" for i in range(2, 10_000))) if n.casefold() not in have)
+    path = str(lists_folder() / f"{free}.m3u8")
+    return path if store_list(path, songs) else ""
 
 
 def missing(paths: list[str]) -> frozenset[str]:

@@ -3,22 +3,24 @@
 SCREEN CONTRACT
 - JOB: make the app look the way you like.
 - SEE FIRST: the themes, as small pictures of themselves. One click and the whole app wears it.
-- BELOW: light or dark; whether music goes on when the window is closed; news of new versions.
+- BELOW: light or dark; what songs without a cover show; whether music goes on when the window is closed; news of new versions.
 - ON TAP: make your own theme from three colours, or open the folder where themes are kept.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import scenes, settings, themes
 from .app import NAME, VERSION
+from .audio_io import pretty_dir
 from .frame import title_bar_dark
 from .themes import Theme
 from .updates import Updates, newer
-from .widgets import C, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
+from .widgets import C, ElidedLabel, Emblem, FlowLayout, Toggle, current_style, plain, run, set_role, tip
 
 HAND = QtCore.Qt.CursorShape.PointingHandCursor
 
@@ -129,7 +131,8 @@ class SettingsDialog(Dialog):
 
     def __init__(self, parent, current: Callable[[], Theme], wear: Callable[[Theme], None],
                  keep: Callable[[Theme], None], set_mode: Callable[[str], None], about: Callable[[], None],
-                 stay: Callable[[bool], None] | None, updates: Updates) -> None:
+                 stay: Callable[[bool], None] | None, updates: Updates,
+                 pictures: Callable[[], None] = lambda: None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._current, self._wear, self._keep, self._set_mode = current, wear, keep, set_mode
@@ -184,6 +187,23 @@ class SettingsDialog(Dialog):
         self.mode_btns.get(settings.theme_name(), self.mode_btns[""]).setChecked(True)
         lay.addWidget(modes)
 
+        lay.addSpacing(12)
+        lay.addWidget(set_role(QtWidgets.QLabel("Songs without a cover"), "role", "album"))
+        shown = QtWidgets.QHBoxLayout()
+        shown.setSpacing(18)
+        self.pictures = ElidedLabel("muted")
+        shown.addWidget(self.pictures, 1)
+        self.no_pictures = button("Back to the snail", "link", lambda: self._use_pictures(""))
+        shown.addWidget(self.no_pictures)
+        shown.addWidget(button("Choose a folder", "", self._choose_pictures))
+        lay.addLayout(shown)
+        self.change = Toggle("Another picture every minute")
+        self.change.setChecked(settings.get("art/change"))
+        self.change.toggled.connect(lambda on: settings.put("art/change", on))
+        lay.addWidget(self.change)
+        self._new_pictures = pictures
+        self._show_pictures()
+
         if stay is not None:
             lay.addSpacing(12)
             self.stay = Toggle("Keep playing when the window is closed")
@@ -225,6 +245,25 @@ class SettingsDialog(Dialog):
         self.fill()
         self.dress()
         done.setFocus()
+
+    # --- pictures ------------------------------------------------------------------------------
+    def _show_pictures(self) -> None:
+        folder = settings.get("art/folder")
+        self.pictures.setText(f"Pictures from {pretty_dir(Path(folder))}" if folder else "The snail")
+        self.no_pictures.setVisible(bool(folder))
+        self.change.setVisible(bool(folder))
+
+    def _choose_pictures(self) -> None:
+        start = settings.get("art/folder") or QtCore.QStandardPaths.writableLocation(
+            QtCore.QStandardPaths.StandardLocation.PicturesLocation)
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "A folder with pictures", start)
+        if folder:
+            self._use_pictures(folder)
+
+    def _use_pictures(self, folder: str) -> None:
+        settings.put("art/folder", folder)
+        self._show_pictures()
+        self._new_pictures()
 
     def _check(self) -> None:
         if self._answer == "new":

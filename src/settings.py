@@ -49,7 +49,9 @@ _SIMPLE = {
     "play/volume": 1.0,
     "play/shuffle": False,
     "play/repeat": "off",               # "off", "all" or "one"
-    "look/colours": "ice",              # a theme (see themes.py); light or dark is look/theme
+    "look/colours": "mono",             # a theme (see themes.py); light or dark is look/theme
+    "art/folder": "",                   # pictures for songs without a cover
+    "art/change": False,                # another one every minute
     "window/close_to_tray": True,
     "window/tray_explained": False,
     "window/size": "",                  # "900x800"

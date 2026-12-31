@@ -16,6 +16,7 @@ from .desktop import desktop
 from .widgets import C, IconButton, draw_icon
 
 STRIP = 44                       # height of the strip at the top that moves the window
+FADE = 240                               # milliseconds from one song\'s picture to the next
 EDGE = 5                         # how close to the edge resizing starts
 Flag = QtCore.Qt.WindowType
 
@@ -146,6 +147,9 @@ class GlassWindow:
     _grips: tuple = ()
     _wash: tuple | None = None               # (what for, tint and light)
     _ground: tuple | None = None             # (what for, the finished background)
+    _finished: tuple | None = None              # (what for, with what lies on it: see layer)
+    _old: QtGui.QPixmap | None = None     # what was shown before, while it makes way
+    _old_left = 0.0                              # how much of that is still seen
     _look_again: QtCore.QTimer | None = None
     _scene: scenes.Scene | None = None
 
@@ -202,7 +206,7 @@ class GlassWindow:
         if C["scene"]:
             self._paint_scene(event, dpr, screen.size())
             return
-        behind = desktop.image(C["light"])
+        behind = desktop.image(C["light"]) if not C["plain"] else None        # black and white are just that
         at = self._corner(screen) if behind is not None else QtCore.QPoint()
         look = (self.size(), dpr, behind is not None, C["key"])
         key = (*look, at, screen, behind.cacheKey() if behind is not None else 0)
@@ -249,11 +253,52 @@ class GlassWindow:
         """What lies on the window: nothing moves behind it."""
         return []
 
+    def layer(self, dpr: float) -> tuple[tuple, QtGui.QPixmap] | None:
+        """A picture on the background, as large as the window, and what it was made for."""
+        return None
+
+    def change_softly(self) -> None:
+        """What layer() gives is about to be another one: let the old one fade."""
+        if self._finished is None or not self.isVisible():
+            return
+        self._old = self._finished[1]
+        if self._fading is None:
+            self._fading = QtCore.QVariantAnimation(self, startValue=1.0, endValue=0.0, duration=FADE)
+            self._fading.valueChanged.connect(self._fade)
+        self._fading.stop()
+        self._fading.start()
+
+    _fading: QtCore.QVariantAnimation | None = None
+
+    def _fade(self, left: float) -> None:
+        self._old_left = left
+        if not left:
+            self._old = None
+        self.update()
+
     def _put(self, event, dpr: float) -> QtGui.QPainter:
-        p = QtGui.QPainter(self)
+        """The finished background."""
+        over = self.layer(dpr)
+        if over is None:
+            self._finished = self._ground
+        elif self._finished is None or self._finished[0] != (self._ground[0], over[0]):
+            whole = self._ground[1].copy(QtCore.QRect(QtCore.QPoint(0, 0), self.size() * dpr))
+            g = QtGui.QPainter(whole)
+            g.drawPixmap(0, 0, over[1])
+            g.end()
+            self._finished = ((self._ground[0], over[0]), whole)
+        p = self._copy(QtGui.QPainter(self), event, dpr, self._finished[1])
+        if self._old is not None and self._old_left > 0:
+            if self._old.size() == self._finished[1].size():
+                p.setOpacity(self._old_left)
+                self._copy(p, event, dpr, self._old)
+                p.setOpacity(1.0)
+        return p
+
+    def _copy(self, p: QtGui.QPainter, event, dpr: float, picture: QtGui.QPixmap) -> QtGui.QPainter:
         if not _native() and not self.isMaximized():            # no system frame: our own corners
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            brush = QtGui.QBrush(self._ground[1])
+            brush = QtGui.QBrush(picture)
             brush.setTransform(QtGui.QTransform.fromScale(1 / dpr, 1 / dpr))     # it is in the screen's own pixels
             p.setBrush(brush)
             p.setPen(QtGui.QPen(QtGui.QColor(C["edge"]), 1))
@@ -262,11 +307,11 @@ class GlassWindow:
         if C["scene"]:                                          # many small spots: one copy, that Qt keeps to them
             p.save()
             p.scale(1 / dpr, 1 / dpr)
-            p.drawPixmap(0, 0, self._ground[1])
+            p.drawPixmap(0, 0, picture)
             p.restore()
             return p
         area = QtCore.QRectF(event.rect())
-        p.drawPixmap(area, self._ground[1], QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
+        p.drawPixmap(area, picture, QtCore.QRectF(area.topLeft() * dpr, area.size() * dpr))
         return p
 
     def place_grips(self) -> None:
@@ -390,6 +435,9 @@ def wash(size: QtCore.QSize, dpr: float, glass: bool) -> QtGui.QPixmap:
     w, h = max(1, round(size.width() * dpr)), max(1, round(size.height() * dpr))
     image = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(0)
+    if C["plain"]:
+        image.fill(QtGui.QColor(C["canvas_top"]))
+        return QtGui.QPixmap.fromImage(image)
     p = QtGui.QPainter(image)
     base = QtGui.QLinearGradient(0, 0, 0, h)
     for at, key in ((0, "canvas_top"), (1, "canvas_low")):

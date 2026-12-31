@@ -62,7 +62,7 @@ class PlacesTest(unittest.TestCase):
         self.assertAlmostEqual(w.player.position_seconds, 21.5, delta=0.2)
         self.assertFalse(w.player.is_playing)                  # quiet until you press play
         self.assertIsNone(w._prefetched)                       # and no second song in memory for nothing
-        self.assertAlmostEqual(w.wave._fraction, 21.5 / 40, delta=0.01)
+        self.assertAlmostEqual(w.ring._fraction, 21.5 / 40, delta=0.01)
         w._toggle_play()
         self.assertTrue(pump(lambda: w.player.position_seconds > 22), "doesn't go on from there")
         self.assertTrue(pump(lambda: w._prefetched is not None))

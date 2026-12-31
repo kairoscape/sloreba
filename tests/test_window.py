@@ -255,6 +255,8 @@ class WindowTest(unittest.TestCase):
     def test_a_slider_does_not_redraw_the_waveform(self):
         w = self.open(self.album(n=1, seconds=40)[0])
         w.show()
+        self.assertFalse(w.wave.isVisible(), "only there to place effects by")
+        w._set_moments((Moment("underwater", 3.0, 4.0),))
         self.assertTrue(pump(lambda: w.wave._drawn is not None))
         with mock.patch.object(w.wave, "_draw", side_effect=w.wave._draw) as draw:
             for bass in (0.1, 0.2, 0.3):
