@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -46,7 +47,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -120,7 +120,7 @@ fun LibraryScreen(model: AppModel, allowed: Boolean, covered: Boolean, list: Laz
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, bottom = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(50)).background(look.surface).clickable(role = Role.Button) { model.shuffled(shown) }.padding(horizontal = 16.dp),
+                Modifier.heightIn(min = 40.dp).pane(look, RoundedCornerShape(50)).clickable(role = Role.Button) { model.shuffled(shown) }.padding(horizontal = 16.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
                 Line(Icon.Shuffle, look.accent, 18.dp)
@@ -197,7 +197,8 @@ fun SearchField(text: String, modifier: Modifier, size: Int, at: Boolean, onChan
 private fun SongRow(song: Song, playing: Boolean, heart: Boolean, onPlay: () -> Unit, onMore: () -> Unit, handle: (@Composable () -> Unit)? = null) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(if (playing) look.playing else Color.Transparent)
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+            .then(if (!playing) Modifier else if (look.plain) Modifier.border(1.dp, look.chipOnEdge, RoundedCornerShape(16.dp)) else Modifier.background(look.playing))
             .combinedClickable(role = Role.Button, onLongClickLabel = "More", onLongClick = onMore, onClick = onPlay).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -246,7 +247,7 @@ fun Notice(modifier: Modifier = Modifier) {
             Trouble.now.value = null
         }
     }
-    AnimatedVisibility(text != null, modifier.fillMaxWidth(), enter = fadeIn(slow(400)), exit = fadeOut(slow(600))) {
+    AnimatedVisibility(text != null, modifier.fillMaxWidth(), enter = fadeIn(brisk(160)), exit = fadeOut(brisk(220))) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), Alignment.Center) {
             Words(
                 last, Modifier.clip(RoundedCornerShape(16.dp)).background(look.menu).semantics { liveRegion = LiveRegionMode.Polite }

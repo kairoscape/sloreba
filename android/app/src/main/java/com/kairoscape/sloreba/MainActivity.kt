@@ -73,8 +73,8 @@ import com.kairoscape.sloreba.ui.SongSheet
 import com.kairoscape.sloreba.ui.SortSheet
 import com.kairoscape.sloreba.ui.SoundSheet
 import com.kairoscape.sloreba.ui.ToListSheet
+import com.kairoscape.sloreba.ui.brisk
 import com.kairoscape.sloreba.ui.rememberArt
-import com.kairoscape.sloreba.ui.slow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -188,19 +188,19 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) { if (Cut.found(this@MainActivity)) over = Over.CutOff }
         val player = open && now != null
         val show = remember { Show() }
-        val art = rememberArt(model, player)
+        val art = rememberArt(model, player, show)
         LaunchedEffect(now?.playing) { if (now?.playing == true) showOutside() }
         Box(Modifier.fillMaxSize()) {
             Backdrop(player, art, show)
             AnimatedContent(
                 player, Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).imePadding(), label = "screen",
-                // The new screen rises slowly, the old one sinks back and fades behind it.
+                // The new screen rises, the old one sinks back and fades behind it.
                 transitionSpec = {
-                    (if (targetState) (slideInVertically(slow(760)) { it / 4 } + fadeIn(slow(560))) togetherWith (fadeOut(slow(520)) + scaleOut(slow(760), .93f))
-                    else (fadeIn(slow(560)) + scaleIn(slow(700), .93f)) togetherWith (slideOutVertically(slow(700)) { it / 4 } + fadeOut(slow(460)))).using(SizeTransform(clip = false))
+                    (if (targetState) (slideInVertically(brisk(280)) { it / 8 } + fadeIn(brisk(200))) togetherWith (fadeOut(brisk(150)) + scaleOut(brisk(280), .97f))
+                    else (fadeIn(brisk(200)) + scaleIn(brisk(240), .97f)) togetherWith (slideOutVertically(brisk(240)) { it / 8 } + fadeOut(brisk(150)))).using(SizeTransform(clip = false))
                 },
             ) { playing ->
-                if (playing) PlayerScreen(model, show, art != null, over != null, { over = Over.Sound }, { over = Over.Settings }, { over = Over.Queue }, { over = Over.One(it) })
+                if (playing) PlayerScreen(model, show, over != null, { over = Over.Sound }, { over = Over.Settings }, { over = Over.Queue }, { over = Over.One(it) })
                 else LibraryScreen(model, allowed, over != null, list, asks)
             }
             if (player) Notice(Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).padding(top = 56.dp))

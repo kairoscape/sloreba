@@ -26,7 +26,7 @@ private const val HIGH = 296f
 @Composable
 fun Snail(modifier: Modifier, color: Color = LocalLook.current.text) {
     val done = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { done.animateTo(1f, tween(2600, 150, FastOutSlowInEasing)) }
+    LaunchedEffect(Unit) { done.animateTo(1f, tween(1200, 60, FastOutSlowInEasing)) }
     val body = remember { PathParser().parsePathString(SNAIL_BODY).toPath() }
     val horns = remember { PathParser().parsePathString(SNAIL_HORNS).toPath() }
     val play = remember { PathParser().parsePathString(SNAIL_PLAY).toPath() }

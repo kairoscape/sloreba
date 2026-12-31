@@ -1,9 +1,15 @@
 package com.kairoscape.sloreba.ui
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -18,7 +24,7 @@ class Theme(val id: String, val name: String, val scene: String?, private val al
     ).also { made[if (isLight) 1 else 0] = it }
 
     companion object {
-        const val DEFAULT = "ice"
+        const val DEFAULT = "mono"
 
         fun parse(id: String, text: String): Theme {
             val data = JSONObject(text)
@@ -43,14 +49,17 @@ class Look(val key: String, val isLight: Boolean, val scene: String?, c: Map<Str
     val canvasLow = of.getValue("canvas_low")
     val glow = of.getValue("glow")
     val glowLow = of.getValue("glow_low")
-    val menu = of.getValue("menu")
+
+    /** Black and white, with lines instead of grey areas. */
+    val plain = c.getValue("accent") == c.getValue("play") && c.getValue("canvas_top") == c.getValue("canvas_low")
+    val menu = if (plain) canvasTop else of.getValue("menu")
     val side = of.getValue("side")
     val heroTop = of.getValue("hero_top")
     val heroLow = of.getValue("hero_low")
     val panel = of.getValue("panel")
-    val edge = of.getValue("edge")
+    val edge = of.getValue(if (plain) "off" else "edge")
     val line = of.getValue("line")
-    val surface = of.getValue("surface_hi")
+    val surface = if (plain) Color.Transparent else of.getValue("surface_hi")
     val hover = of.getValue("hover")
     val waveRest = of.getValue("wave_rest")
     val groove = of.getValue("groove")
@@ -66,6 +75,10 @@ class Look(val key: String, val isLight: Boolean, val scene: String?, c: Map<Str
     val play = of.getValue("play")
     val playInk = of.getValue("play_ink")
 }
+
+/** What lies on the background: a little lighter than it, or in black and white with a line around it. */
+fun Modifier.pane(look: Look, shape: Shape): Modifier =
+    clip(shape).background(look.surface).then(if (look.plain) Modifier.border(1.dp, look.off, shape) else Modifier)
 
 val LocalLook = staticCompositionLocalOf<Look> { error("no theme") }
 

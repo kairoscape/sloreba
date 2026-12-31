@@ -19,17 +19,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.kairoscape.sloreba.sound.Sound
-import kotlin.math.roundToInt
 
-/** Quick to answer and slow to end, as a sound dies away in a large room. */
+/** Quick to answer and gentle to end, as a sound dies away in a room. */
 val Tail = CubicBezierEasing(.14f, .9f, .22f, 1f)
 
-/** What moves goes as fast as the song does: slowed music, slower screens. Never so slow that anyone waits. */
-fun <T> slow(ms: Int, wait: Int = 0): FiniteAnimationSpec<T> = Sound.params.value.speed.let { speed ->
-    val k = (1 / speed).coerceIn(.8f, 1.35f)
-    tween((ms * k).roundToInt(), (wait * k).roundToInt(), Tail)
-}
+/** How everything moves. Nobody should ever wait for it: what answers a tap takes 300 ms at most. */
+fun <T> brisk(ms: Int): FiniteAnimationSpec<T> = tween(ms, 0, Tail)
 
 private const val ECHOES = 3
 
@@ -45,7 +40,7 @@ fun Echoing(key: Any?, modifier: Modifier = Modifier, content: @Composable () ->
         if (first[0]) first[0] = false                       // the screen itself is just coming in
         else {
             gone.snapTo(0f)
-            gone.animateTo(1f, slow(1100))
+            gone.animateTo(1f, brisk(420))
         }
     }
     Box(modifier.graphicsLayer { clip = false }.drawWithContent {
@@ -55,7 +50,7 @@ fun Echoing(key: Any?, modifier: Modifier = Modifier, content: @Composable () ->
             val left = 1 - ((t - i * .07f) / (1 - i * .07f)).coerceIn(0f, 1f)
             val alpha = if (i == 0) 1 - left * left else (1 - t) * .42f / i
             drawContext.canvas.saveLayerAlpha(this, alpha)
-            drawContext.transform.translate(left * 46.dp.toPx() + i * (1 - t) * 11.dp.toPx(), 0f)
+            drawContext.transform.translate(left * 30.dp.toPx() + i * (1 - t) * 8.dp.toPx(), 0f)
             this@drawWithContent.drawContent()
             drawContext.canvas.restore()
         }
@@ -79,7 +74,7 @@ fun Rings(beat: Any?, color: Color, size: Dp, content: @Composable () -> Unit) {
         if (first[0]) first[0] = false
         else {
             far.snapTo(0f)
-            far.animateTo(1f, slow(1500))
+            far.animateTo(1f, brisk(560))
         }
     }
     Box(Modifier.drawBehind {
@@ -94,16 +89,16 @@ fun Rings(beat: Any?, color: Color, size: Dp, content: @Composable () -> Unit) {
     }) { content() }
 }
 
-/** Another list: it comes up a little, slowly, and is there. */
+/** Another list: it comes up a little and is there. */
 @Composable
 fun Arriving(key: Any?, content: @Composable BoxScope.() -> Unit) {
     val here = remember { Animatable(0f) }
     LaunchedEffect(key) {
         here.snapTo(0f)
-        here.animateTo(1f, slow(650))
+        here.animateTo(1f, brisk(200))
     }
     Box(Modifier.fillMaxSize().graphicsLayer {
         alpha = here.value
-        translationY = (1 - here.value) * 28.dp.toPx()
+        translationY = (1 - here.value) * 16.dp.toPx()
     }, content = content)
 }
