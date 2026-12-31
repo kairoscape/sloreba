@@ -219,6 +219,7 @@ class UpdateDialog(Dialog):
         low.setSpacing(10)
         self.now = plain(role="muted")
         self.now.setWordWrap(True)
+        self.now.setFixedWidth(WIDTH - 2 * 28)                  # a long line must not widen the page
         self.bar = _bar()
         low.addWidget(self.now)
         low.addWidget(self.bar)
@@ -270,7 +271,7 @@ class UpdateDialog(Dialog):
         page.setAutoFillBackground(False)                       # setWidget turns it on
         scroll.viewport().setAutoFillBackground(False)
         room = self.screen().availableGeometry().height() - REST            # a low screen: scroll more
-        scroll.setFixedHeight(max(90, min(340, room, page.heightForWidth(WIDTH))))
+        scroll.setFixedSize(WIDTH, max(90, min(340, room, page.heightForWidth(WIDTH))))
         return scroll
 
     def _skip(self) -> None:
