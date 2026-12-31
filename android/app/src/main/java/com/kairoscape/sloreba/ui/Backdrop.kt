@@ -50,12 +50,13 @@ fun Backdrop(moves: Boolean, art: Art?, show: Show) {
     val name = look.scene
     val seconds = remember { mutableFloatStateOf(0f) }                    // for the picture to drift
     val picture = @Composable {
-        Crossfade(if (moves) art else null, animationSpec = if (moves) slow(1700) else slow(500), label = "picture") {
-            if (it != null) Picture(it, show) { seconds.floatValue }
+        Crossfade(if (!moves) null else art ?: show.takeIf { it.bare }, animationSpec = brisk(if (moves) 500 else 240), label = "picture") {
+            if (it is Art) Picture(it, show) { seconds.floatValue }
+            else if (it != null) Shell(show) { seconds.floatValue }
         }
     }
     if (name == null) {
-        if (moves && art != null) Moving(42, art) { seconds.floatValue += it }
+        if (moves) Moving(42, art) { seconds.floatValue += it }
         Box(
             Modifier.fillMaxSize().drawWithCache {
                 val base = Brush.verticalGradient(listOf(look.canvasTop, look.canvasLow))

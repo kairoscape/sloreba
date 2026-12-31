@@ -1,6 +1,6 @@
 # Sloreba for Android: where it stands
 
-Updated 30 December 2026. How to build it: [README.md](README.md).
+Updated 31 December 2026. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
@@ -14,18 +14,20 @@ Updated 30 December 2026. How to build it: [README.md](README.md).
   turns away other apps (`onConnect`), so none can learn which songs there are. Android 8 doesn't say who asks: such a
   caller may use the buttons and nothing else.
 - A widget (`play/Widget.kt`), a heart on the lock screen, "open with" for songs (`content:` addresses only).
-- Motion (`ui/Motion.kt`): `slow()` takes longer the slower the song plays; a new title comes with echoes, the play
+- Motion (`ui/Motion.kt`): `brisk()`, at most 300 ms for what answers a tap; a new title comes with echoes, the play
   button sends out rings. Android's "remove animations" turns all of it off.
-- Without a picture the player is in the middle of the screen; so are short lists.
 - Phones that close apps to save power: `play/Cut.kt` notices at the next start and says where to change it, at most
   every two weeks.
 - The logo is drawn by `tools/draw_logo.py`, for the computer too.
-- The player rests: six seconds after the last touch only the song is there, its cover or without one its shape, in
-  front of the moving theme. A tap brings the controls back; the sliders are behind one button that names the sound.
-  It stays awake while paused, under an open sheet and for screen readers.
-- The song's picture is part of the background (`ui/Art.kt`, drawn by `ui/Backdrop.kt` between the theme's still
-  picture and its rain or snow). It dissolves where the words begin; how much of it is seen behind them depends on how
-  bright it is (`share`). A cover always melts, a picture from the folder fills the screen while the player rests.
+- The player: everything in the middle of the screen, the wave as a ring (`Ring` in `ui/Parts.kt`) that is dragged to
+  jump. Six seconds after the last touch only the song is there; a tap brings the controls back. It stays awake while
+  paused, under an open sheet and for screen readers.
+- The song's picture fills the screen (`Picture` in `ui/Art.kt`, drawn by `ui/Backdrop.kt` between the theme's still
+  picture and its rain or snow), darker around the ring, which tells it where it is (`Show.lens`). How much of it is
+  seen behind words depends on how bright it is (`share`). Without a picture there is the snail (`Shell`,
+  `res/drawable-nodpi/snail_shell.webp`, made with an image generator, only its light kept, so it takes any colour).
+- Mono is black and white and the default on the phone: `Look.plain` draws lines where other themes have areas. The
+  computer still starts with Ice.
 - A folder of pictures for songs without a cover (`library/Pictures.kt`): chosen in the settings, no new permission.
   A song keeps its picture, worked out from the two names, so nothing is stored. Never on the lock screen: they may be
   private. "Change while playing" brings another one every minute.

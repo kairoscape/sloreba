@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,13 +24,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,12 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -79,16 +76,17 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private val EDGE = 24.dp                          // left and right of everything
-private val REST = 354.dp                        // what everything but the picture needs
+private val REST = 268.dp                        // what everything but the picture needs
 private const val QUIET_MS = 6000L               // so long after the last touch the controls step away
 
 /**
- * The song that plays. While nobody touches it, only the song is there: its picture, which the background draws
- * (see Art.kt), or without one its shape. A tap brings the controls back. covered: something else lies over it.
+ * The song that plays, in the middle of the screen: a ring to look through at its picture, which the background draws
+ * (see Art.kt). While nobody touches it, only the song is there; a tap brings the controls back. covered: something
+ * else lies over it.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (Song) -> Unit) {
+fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (Song) -> Unit) {
     val now by model.now.collectAsStateWithLifecycle()
     BackHandler(!covered) { model.open.value = false }
     val at = now ?: return
@@ -133,11 +131,11 @@ fun PlayerScreen(model: AppModel, show: Show, pictured: Boolean, covered: Boolea
     ) {
         AnimatedContent(
             quiet, label = "quiet",
-            transitionSpec = { if (targetState) fadeIn(slow(1100, 200)) togetherWith fadeOut(slow(900)) else fadeIn(slow(420)) togetherWith fadeOut(slow(260)) },
+            transitionSpec = { if (targetState) fadeIn(brisk(460)) togetherWith fadeOut(brisk(300)) else fadeIn(brisk(180)) togetherWith fadeOut(brisk(120)) },
         ) { still ->
-            val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 1100 else 480)
-            if (still) SongAlone(stage, show, at, pictured, wave, { part.floatValue }) { show.quiet = false }
-            else Controls(stage, show, model, at, pictured, wave, part, onSound, onSettings, onQueue, song?.let { s -> { onSong(s) } })
+            val stage = Stage(this@SharedTransitionLayout, this, if (quiet) 460 else 240)
+            if (still) SongAlone(stage, show, at, wave, { part.floatValue }) { show.quiet = false }
+            else Controls(stage, show, model, at, wave, part, onSound, onSettings, onQueue, song?.let { s -> { onSong(s) } })
         }
     }
 }
@@ -159,33 +157,36 @@ private fun HideStatusBar(hide: Boolean) {
 private class Stage(private val shared: SharedTransitionScope, private val side: AnimatedVisibilityScope, private val ms: Int) {
     @Composable
     fun glide(name: String): Modifier = with(shared) {
-        Modifier.sharedElement(rememberSharedContentState(name), side, boundsTransform = { _, _ -> slow(ms) })
+        Modifier.sharedElement(rememberSharedContentState(name), side, boundsTransform = { _, _ -> brisk(ms) })
     }
+
+    /** The same for words: never cut short on the way. */
+    @Composable
+    fun glideWords(name: String): Modifier = with(shared) { glide(name).skipToLookaheadSize() }
 }
 
-/** Tells the picture behind the player where the words begin. */
-private fun Modifier.wordsAt(tell: (Offset) -> Unit): Modifier = onGloballyPositioned { tell(it.positionInRoot()) }
+/** Tells the picture behind the player where the ring is. */
+private fun Modifier.lensAt(tell: (Lens) -> Unit): Modifier = onGloballyPositioned { tell(Lens(it.boundsInRoot().center, it.size.width / 2f)) }
 
 /** Only the song. */
 @Composable
-private fun SongAlone(stage: Stage, show: Show, now: Now, pictured: Boolean, wave: FloatArray?, part: () -> Float, onTap: () -> Unit) {
+private fun SongAlone(stage: Stage, show: Show, now: Now, wave: FloatArray?, part: () -> Float, onTap: () -> Unit) {
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val high = (maxHeight * .4f).coerceAtMost(320.dp)
-        val aside = pictured && maxWidth > maxHeight                         // the picture is on the left then
-        Column(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(if (aside) .45f else 1f).padding(horizontal = EDGE)
-                .padding(bottom = if (pictured && !aside) 56.dp else 0.dp),
-            if (pictured && !aside) Arrangement.Bottom else Arrangement.Center, Alignment.CenterHorizontally,
-        ) {
-            if (!pictured) Waveform(wave, part, {}, {}, stage.glide("wave").fillMaxWidth().height(high), needle = false)
-            Column(Modifier.fillMaxWidth().wordsAt { show.alone = it }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Echoing(now.id, Modifier.padding(top = if (pictured) 0.dp else 28.dp).then(stage.glide("title"))) { Words(now.title, size = 24, lines = 2, align = TextAlign.Center) }
-                Echoing(now.id, Modifier.padding(top = 2.dp).then(stage.glide("artist"))) { Words(now.artist, size = 16, color = look.muted, align = TextAlign.Center) }
-            }
-            if (pictured) Canvas(Modifier.padding(top = 22.dp).then(stage.glide("wave")).fillMaxWidth().height(2.dp)) {
-                drawRect(look.off)
-                drawRect(look.accent, size = Size(size.width * part(), size.height))
+        val aside = maxWidth > maxHeight
+        val room = if (aside) minOf(maxHeight - EDGE * 2, 420.dp) else minOf(maxHeight * .5f, maxWidth - EDGE * 2, 420.dp)
+        val ring = @Composable {
+            Ring(wave, part, null, {}, stage.glide("ring").size(room)) { Box(Modifier.fillMaxSize().lensAt { show.lens = it }) }
+        }
+        Row(Modifier.fillMaxSize().padding(horizontal = EDGE), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
+            if (aside) ring()
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!aside) {
+                    ring()
+                    Spacer(Modifier.height(28.dp))
+                }
+                Echoing(now.id, stage.glideWords("title")) { Words(now.title, size = 24, lines = 2, align = TextAlign.Center) }
+                Echoing(now.id, Modifier.padding(top = 2.dp).then(stage.glideWords("artist"))) { Words(now.artist, size = 16, color = look.muted, align = TextAlign.Center) }
             }
         }
         Box(Modifier.matchParentSize().clickable(null, null, onClickLabel = "Show the controls", onClick = onTap))
@@ -194,7 +195,7 @@ private fun SongAlone(stage: Stage, show: Show, now: Now, pictured: Boolean, wav
 
 @Composable
 private fun Controls(
-    stage: Stage, show: Show, model: AppModel, now: Now, pictured: Boolean, wave: FloatArray?, part: MutableFloatState,
+    stage: Stage, show: Show, model: AppModel, now: Now, wave: FloatArray?, part: MutableFloatState,
     onSound: () -> Unit, onSettings: () -> Unit, onQueue: () -> Unit, onSong: (() -> Unit)?,
 ) {
     val look = LocalLook.current
@@ -202,44 +203,43 @@ private fun Controls(
     val hearts by Lists.hearts.collectAsStateWithLifecycle()
     val mine by Sound.mine.collectAsStateWithLifecycle()
     var held by remember(now.id) { mutableStateOf<Float?>(null) }        // where a finger holds the needle
+    val at = { held ?: part.floatValue }
+    val drop = {
+        held?.let {
+            part.floatValue = it
+            model.seek(it * now.seconds)
+        }
+        held = null
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Without a picture everything is in the middle of the screen, so there is as much room below as the buttons take above.
-        val even = !pictured && maxHeight > maxWidth
-        BoxWithConstraints(Modifier.fillMaxSize().padding(top = 56.dp, bottom = if (even) 56.dp else 0.dp)) {
+        // As much room below as the buttons take above: so everything is in the middle of the screen.
+        val tall = maxHeight > maxWidth
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = 56.dp, bottom = if (tall) 56.dp else 0.dp)) {
             val high = maxHeight
-            val beside = maxWidth > high && pictured                    // the phone lies on its side
-            val room = if (beside) (high - EDGE).coerceAtMost(420.dp) else minOf(high - REST, maxWidth - EDGE * 2).coerceIn(130.dp, 420.dp)
+            val room = if (tall) minOf(high - REST, maxWidth - EDGE * 2, 380.dp).coerceAtLeast(130.dp) else (high - EDGE).coerceAtMost(420.dp)
+            val ring = @Composable {
+                Ring(wave, at, { held = it }, drop, stage.glide("ring").size(room)) { Box(Modifier.fillMaxSize().lensAt { show.lens = it }) }
+            }
             Row(Modifier.fillMaxSize().padding(horizontal = EDGE), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
-                if (beside) Spacer(Modifier.width(room))
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).heightIn(min = high), if (pictured && !beside) Arrangement.Bottom else Arrangement.Center) {
-                    if (pictured && !beside) Spacer(Modifier.height((high - REST).coerceAtLeast(130.dp)))      // the picture is seen here
-                    Row(Modifier.wordsAt { show.controls = it }, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Echoing(now.id, stage.glide("title")) { Words(now.title, size = 24) }
-                            Echoing(now.id, stage.glide("artist")) { Words(now.artist, size = 16, color = look.muted) }
-                        }
+                if (!tall) ring()
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).heightIn(min = high), Arrangement.Center, Alignment.CenterHorizontally) {
+                    if (tall) ring()
+                    Row(Modifier.padding(top = if (tall) 18.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                         val loved = now.id in hearts
-                        if (now.id > 0) IconButton(Icon.Heart, if (loved) "Remove from favourites" else "Add to favourites", { model.heart(now.id) }, Modifier.offset(x = if (onSong != null) 8.dp else 12.dp), loved, true)
+                        if (now.id > 0) IconButton(Icon.Heart, if (loved) "Remove from favourites" else "Add to favourites", { model.heart(now.id) }, Modifier.offset(x = (-12).dp), loved, true)
+                        else Spacer(Modifier.width(48.dp))
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Echoing(now.id, stage.glideWords("title")) { Words(now.title, size = 24, align = TextAlign.Center) }
+                            Echoing(now.id, stage.glideWords("artist")) { Words(now.artist, size = 16, color = look.muted, align = TextAlign.Center) }
+                        }
                         if (onSong != null) IconButton(Icon.More, "More", onSong, Modifier.offset(x = 12.dp))
+                        else Spacer(Modifier.width(48.dp))
                     }
-                    Waveform(
-                        wave, { held ?: part.floatValue }, { held = it },
-                        {
-                            held?.let {
-                                part.floatValue = it
-                                model.seek(it * now.seconds)
-                            }
-                            held = null
-                        },
-                        // Without a picture, the song's own shape is what there is to look at.
-                        Modifier.padding(top = 12.dp).then(stage.glide("wave")).fillMaxWidth().height(if (pictured || now.id <= 0L) 60.dp else (60.dp + room * .6f).coerceAtMost(240.dp)),
-                    )
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
-                        // As long as it is heard, not as long as it is in the file.
-                        Words(clock((held ?: part.floatValue) * now.seconds / sound.speed), size = 14, color = look.muted)
-                        Words(clock(now.seconds / sound.speed), size = 14, color = look.muted)
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    // As long as it is heard, not as long as it is in the file.
+                    val gone = clock(at() * now.seconds / sound.speed)
+                    val long = clock(now.seconds / sound.speed)
+                    Words("$gone  /  $long", Modifier.padding(top = 14.dp), 14, look.muted)
+                    Row(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         IconButton(Icon.Shuffle, "Shuffle", model::shuffle, Modifier.offset(x = (-12).dp), now.shuffle)
                         SkipButton(false, { model.skip(false) })
                         Rings(now.playing, look.accent, 76.dp) { PlayButton(now.playing, model::toggle) }
@@ -255,9 +255,9 @@ private fun Controls(
                         )
                     }
                     Row(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp, bottom = if (pictured && !beside) 16.dp else 0.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(50))
+                        Modifier.padding(top = 20.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(50))
                             .background(if (sound == PRESETS[0].second) look.surface else look.chipOn)
-                            .border(1.dp, if (sound == PRESETS[0].second) look.line else look.chipOnEdge, RoundedCornerShape(50))
+                            .border(1.dp, if (look.plain || sound != PRESETS[0].second) look.chipOnEdge else look.line, RoundedCornerShape(50))
                             .clickable(role = Role.Button, onClickLabel = "Change the sound", onClick = onSound).padding(horizontal = 18.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {

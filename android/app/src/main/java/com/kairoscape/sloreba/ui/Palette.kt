@@ -123,7 +123,7 @@ object Colors {
                 "muted" to tone(base, .71, .18), "error" to "#FF9C9C", "play" to tone(base, .97, .35),
             )
             solid = lift(base, .035)
-            menu = lift(base, .09)
+            menu = lift(base, if (base != "#000000") .09 else .05)          // black stays black
         }
         val c = (rest + mapOf("glow" to accent, "glow2" to accent2) + given + mapOf("background" to base, "accent2" to accent2)).toMutableMap()
         for (key in listOf("background2", "side", "card", "card2", "panel")) {       // dark stays dark, light light

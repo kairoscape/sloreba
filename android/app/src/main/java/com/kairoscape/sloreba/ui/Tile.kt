@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,7 +58,10 @@ fun Tile(song: Uri?, size: Dp, modifier: Modifier = Modifier) {
     val image by produceState(song?.let(Small::now), song) { value = song?.let { Small.of(context, it) } }
     Box(
         modifier.size(size).clip(RoundedCornerShape(size * .24f))
-            .background(Brush.linearGradient(listOf(look.accentFar.copy(alpha = .26f), look.accent.copy(alpha = .12f)))),
+            .then(
+                if (!look.plain) Modifier.background(Brush.linearGradient(listOf(look.accentFar.copy(alpha = .26f), look.accent.copy(alpha = .12f))))
+                else if (image == null) Modifier.border(1.dp, look.off, RoundedCornerShape(size * .24f)) else Modifier,
+            ),
         Alignment.Center,
     ) {
         val i = image

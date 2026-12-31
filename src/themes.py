@@ -130,7 +130,7 @@ def _palette(name: str, light: bool, c: dict, light_background: bool) -> dict:
         rest = {"background2": _lift(base, 0.03), "side": _lift(base, 0.04), "card": _lift(base, 0.11),
                 "card2": _lift(base, 0.07), "panel": _lift(base, 0.05), "text": _tone(base, 0.97, 0.35),
                 "muted": _tone(base, 0.71, 0.18), "error": "#FF9C9C", "play": _tone(base, 0.97, 0.35)}
-        solid, menu = _lift(base, 0.035), _lift(base, 0.09)
+        solid, menu = _lift(base, 0.035), _lift(base, 0.09 if base != "#000000" else 0.05)     # black stays black
     c = rest | {"glow": accent, "glow2": accent2} | c | {"background": base, "accent2": accent2}
     for key in ("background2", "side", "card", "card2", "panel"):      # dark stays dark, light stays light
         at = colorsys.rgb_to_hls(*_rgb(c[key]))[1]

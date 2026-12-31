@@ -1,5 +1,14 @@
 # Changelog
 
+## Android, next version
+
+- **The song's picture fills the screen.** The wave is a ring around a clear window in the middle; drag along it to
+  jump. When you leave the phone alone, the whole picture lights up.
+- **Everything in the player is in the middle of the screen.**
+- **Songs without a cover** get a large snail.
+- **Mono is black and white,** without grey, and it is the first theme you see.
+- **Quicker:** screens, panels and buttons take less than half as long as before.
+
 ## Android 1.0.0 (not released yet)
 
 - **The first Sloreba for the Play Store.**

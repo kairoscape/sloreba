@@ -101,13 +101,13 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
     val look = LocalLook.current
     BackHandler(open, onClose)
     val close by rememberUpdatedState(onClose)
-    AnimatedVisibility(open, enter = fadeIn(slow(420)), exit = fadeOut(slow(360))) {
+    AnimatedVisibility(open, enter = fadeIn(brisk(160)), exit = fadeOut(brisk(160))) {
         Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).pointerInput(Unit) { detectTapGestures { onClose() } }
                 .semantics { contentDescription = "Close"; onClick { onClose(); true } },
         )
     }
-    AnimatedVisibility(open, enter = slideInVertically(slow(560)) { it } + fadeIn(slow(300)), exit = slideOutVertically(slow(420)) { it } + fadeOut(slow(420))) {
+    AnimatedVisibility(open, enter = slideInVertically(brisk(260)) { it } + fadeIn(brisk(120)), exit = slideOutVertically(brisk(200)) { it } + fadeOut(brisk(200))) {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding(), Alignment.BottomCenter) {
             val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             var pulled by remember { mutableFloatStateOf(0f) }
@@ -230,7 +230,7 @@ fun ColumnScope.NameSheet(title: String, start: String, button: String, onDone: 
     Words(title, Modifier.padding(start = 26.dp, end = 26.dp, top = 18.dp), 19)
     BasicTextField(
         text, { if (it.text.length <= 60) text = it },
-        Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 14.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).padding(horizontal = 16.dp, vertical = 14.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 14.dp).pane(look, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp)
             .focusRequester(focus).semantics { contentDescription = "Name" },
         singleLine = true, textStyle = wordStyle(18, look.text), cursorBrush = SolidColor(look.accent),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
@@ -259,7 +259,7 @@ fun ColumnScope.PickSheet(name: String, songs: List<Song>, inside: Set<Long>, on
         ) { Words("Done", color = look.accentText) }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 12.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 12.dp).pane(look, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Line(Icon.Search, look.muted, 20.dp)
@@ -373,7 +373,7 @@ private fun PicturesPart(onChoose: (Uri?) -> Unit) {
     Words("Shown for songs without a cover", Modifier.padding(top = 2.dp, bottom = 10.dp), 15, look.muted)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(look.surface).clickable(role = Role.Button, onClickLabel = "Choose a folder") {
+            Modifier.weight(1f).heightIn(min = 52.dp).pane(look, RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClickLabel = "Choose a folder") {
                 try {
                     ask.launch(folder?.tree ?: PICTURES)
                 } catch (_: ActivityNotFoundException) {         // a phone without a file picker
