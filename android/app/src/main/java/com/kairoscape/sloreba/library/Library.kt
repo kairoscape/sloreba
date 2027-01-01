@@ -47,6 +47,7 @@ fun findSongs(context: Context): List<Song> {
         while (c.moveToNext()) {
             val path = c.getString(6).orEmpty()
             val folder = (if (paths) path else path.substringBeforeLast('/', "")).trimEnd('/')
+            if (spoken(folder)) continue
             songs += Song(
                 c.getLong(0), c.getString(1).orEmpty().trim().ifEmpty { "Untitled" }, known(c.getString(2)), known(c.getString(3)),
                 folder, folder.substringAfterLast('/').ifEmpty { "Phone" }, c.getLong(4).coerceAtLeast(0) / 1000f, c.getLong(5), c.getInt(7),   // a broken file can be less than nothing long
@@ -54,6 +55,13 @@ fun findSongs(context: Context): List<Song> {
         }
     }
     return songs
+}
+
+private val SPOKEN = setOf("voice recorder", "sound_recorder", "sound recorder", "soundrecorder", "callrecordings", "call recordings", "call_rec")
+
+/** Folders of what people said, not of music: Android calls voice messages and recorded calls music too. */
+fun spoken(folder: String): Boolean = folder.lowercase().split('/').let { path ->
+    path.first() == "recordings" || path.any { it in SPOKEN || "voice note" in it || "voice message" in it }
 }
 
 /** For searching: "Beyonce" finds "Beyoncé". */

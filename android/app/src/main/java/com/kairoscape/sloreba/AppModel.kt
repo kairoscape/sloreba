@@ -50,6 +50,9 @@ data class Now(
     val playing: Boolean = false, val shuffle: Boolean = false, val repeat: Int = Player.REPEAT_MODE_ALL,
 )
 
+/** what: the place, the order and the words searched for; with another one the list starts at its top again. found: by searching. */
+data class Shown(val songs: List<Song> = emptyList(), val what: Any? = null, val found: Boolean = false)
+
 class AppModel(app: Application) : AndroidViewModel(app) {
     val taste = Taste(app)
     val waves = Waves(app)
@@ -63,18 +66,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val sort = MutableStateFlow(Sort.entries.firstOrNull { it.name == order.getString("sort", null) } ?: Sort.Name)
 
     /** The songs on the screen, in order. */
-    val shown: StateFlow<List<Song>> = combine(songs, place, search, Lists.kept, sort) { all, place, search, kept, sort ->
+    val shown: StateFlow<Shown> = combine(songs, place, search, Lists.kept, sort) { all, place, search, kept, sort ->
         val here = place.songs(all.orEmpty(), kept, sort)
-        val words = plain(search.orEmpty()).split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) here else here.filter { s -> words.all { it in s.words } }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        val asked = plain(search.orEmpty())
+        val words = asked.split(' ').filter { it.isNotEmpty() }
+        Shown(if (words.isEmpty()) here else here.filter { s -> words.all { it in s.words } }, Triple(place, sort, asked), words.isNotEmpty())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Shown())
 
     fun sort(by: Sort) {
         sort.value = by
         order.edit { putString("sort", by.name) }
     }
 
-    private var player: MediaController? = null
+    /**
+     * The player itself: its service runs in this app. Through the controller every command would take the whole queue
+     * there and back, packed and unpacked, and a tap in a list of thousands of songs would hold up the screen. The
+     * controller only keeps the service here, and says when it is gone.
+     */
+    private var player: Player? = null
+    private var controller: MediaController? = null
     private var queue: List<Long> = emptyList()              // what was given to the player last
     private var reading: Job? = null
 
@@ -83,10 +93,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         Lists.load(app)
         Pictures.load(app)
         connect()
+        viewModelScope.launch(Dispatchers.IO) { taste.themes }                // the others, for the settings
     }
 
     private var coming: ListenableFuture<MediaController>? = null
-    private var wanted: ((MediaController) -> Unit)? = null  // asked for before the player was there
+    private var wanted: ((Player) -> Unit)? = null  // asked for before the player was there
     private var closed = false
 
     /** To the player, which lives in its own service. Android may close that: then again, when it is needed. */
@@ -95,7 +106,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val lost = object : MediaController.Listener {
             override fun onDisconnected(controller: MediaController) {
-                if (closed || player !== controller) return
+                if (closed || this@AppModel.controller !== controller) return
+                this@AppModel.controller = null
                 player = null
                 now.value = null
                 controller.release()
@@ -105,31 +117,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         coming = next
         next.addListener({
             coming = null
-            val p = try {
+            val c = try {
                 next.get()
             } catch (_: ExecutionException) {                // the service didn't answer
                 null
             } catch (_: CancellationException) {
                 null
             }
-            if (p == null || closed) {
-                p?.release()
+            val p = PlaybackService.player
+            if (c == null || p == null || closed) {
+                c?.release()
                 if (!closed && wanted != null) Trouble.now.value = "The player didn't start. Please try again."
                 wanted = null
                 return@addListener
             }
+            controller = c
             player = p
             queue = emptyList()
-            p.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) {
-                    look(player)
-                    if (lookingAtQueue && events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) queued.value = queueOf(player)
-                }
-            })
+            p.addListener(listener)
             look(p)
             wanted?.invoke(p)
             wanted = null
         }, ContextCompat.getMainExecutor(app))
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            look(player)
+            if (lookingAtQueue && events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) queued.value = queueOf(player)
+        }
     }
 
     /** The app is left: what still waits must not start behind the owner's back, and Android wouldn't let it. */
@@ -138,7 +154,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Now, or as soon as the player is there. */
-    private fun ask(work: (MediaController) -> Unit) {
+    private fun ask(work: (Player) -> Unit) {
         val p = player
         if (p != null) return work(p)
         wanted = work
@@ -219,11 +235,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun open(file: Uri, name: String) = ask { p ->
         queue = emptyList()
         p.setMediaItem(
-            MediaItem.Builder().setMediaId("file").setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(file).build())
+            MediaItem.Builder().setMediaId("file").setUri(file)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(name).setIsPlayable(true).setIsBrowsable(false).build()).build(),
         )
         p.prepare()
         p.play()
+        open.value = true
+    }
+
+    /** A song of this phone that another app asked for: with its cover, its words and its shape. */
+    fun open(song: Song) {
+        play(listOf(song), song)
         open.value = true
     }
 
@@ -256,10 +278,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         player?.seekTo((seconds * 1000).toLong())
     }
 
-    /** Seconds into the song, as long as it is at its own speed. */
     /** The song that gets the words from the file being chosen. */
     var lyricsFor: Song? = null
 
+    /** Seconds into the song, as long as it is at its own speed. */
     fun position(): Float = (player?.currentPosition ?: 0L) / 1000f
 
     fun shuffle() {
@@ -349,6 +371,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         closed = true
         getApplication<Application>().contentResolver.unregisterContentObserver(changes)
         coming?.let(MediaController::releaseFuture)
-        player?.release()
+        player?.removeListener(listener)
+        controller?.release()
     }
 }

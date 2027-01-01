@@ -67,7 +67,8 @@ object Sound {
         if (loaded) return
         loaded = true
         val s = store(context)
-        state.value = Params(
+        // Slowed is what this app is for: that is how the very first song plays. "Original" is one tap away.
+        state.value = if (!s.contains("speed")) PRESETS[1].second else Params(
             s.getFloat("speed", 1f).coerceIn(.5f, 2f), s.getFloat("pitch", 0f).coerceIn(-12f, 12f),
             s.getBoolean("keep", true), s.getFloat("reverb", 0f).coerceIn(0f, 1f), s.getFloat("bass", 0f).coerceIn(0f, 1f),
             s.getBoolean("underwater", false), s.getBoolean("telephone", false), s.getBoolean("8d", false),

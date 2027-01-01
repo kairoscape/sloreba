@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -11,9 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -22,23 +23,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -51,16 +52,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -69,38 +70,50 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairoscape.sloreba.AppModel
-import com.kairoscape.sloreba.Place
-import com.kairoscape.sloreba.Sort
 import com.kairoscape.sloreba.library.Kept
 import com.kairoscape.sloreba.library.Pictures
-import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.plain
+import com.kairoscape.sloreba.library.Song
+import com.kairoscape.sloreba.Place
 import com.kairoscape.sloreba.play.Sleep
 import com.kairoscape.sloreba.play.Widget
+import com.kairoscape.sloreba.Sort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 /** Comes up from below; a tap beside it or "back" closes it. */
 @Composable
 fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val look = LocalLook.current
-    BackHandler(open, onClose)
     val close by rememberUpdatedState(onClose)
+    val back = remember { mutableFloatStateOf(0f) }          // how far Android's own "back" has come: the sheet goes along
+    PredictiveBackHandler(open) { steps ->
+        try {
+            steps.collect { back.floatValue = it.progress }
+            close()
+        } catch (e: CancellationException) {                 // thought better of it
+            back.floatValue = 0f
+            throw e
+        }
+    }
     AnimatedVisibility(open, enter = fadeIn(brisk(160)), exit = fadeOut(brisk(160))) {
         Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).pointerInput(Unit) { detectTapGestures { onClose() } }
@@ -111,9 +124,9 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding(), Alignment.BottomCenter) {
             val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             var pulled by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(open) { if (open) pulled = 0f }
+            LaunchedEffect(open) { if (open) { pulled = 0f; back.floatValue = 0f } }
             Column(
-                Modifier.graphicsLayer { translationY = pulled }.widthIn(max = 640.dp).fillMaxWidth().padding(top = 48.dp).clip(shape).background(look.menu).border(1.dp, look.edge, shape)
+                Modifier.graphicsLayer { translationY = pulled + back.floatValue * 72.dp.toPx() }.widthIn(max = 640.dp).fillMaxWidth().padding(top = 48.dp).clip(shape).background(look.menu).border(1.dp, look.edge, shape)
                     .pointerInput(Unit) { detectTapGestures { } }.navigationBarsPadding(),
             ) {
                 Box(
@@ -436,7 +449,7 @@ fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit, onAbout: () -> Unit)
     val look = LocalLook.current
     val theme by taste.theme.collectAsStateWithLifecycle()
     val light by taste.light.collectAsStateWithLifecycle()
-    val sleep by Sleep.minutes.collectAsStateWithLifecycle()
+    val sleep by Sleep.timer.collectAsStateWithLifecycle()
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 22.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Words("Theme", size = 20)
@@ -464,9 +477,21 @@ fun SettingsSheet(taste: Taste, onPictures: (Uri?) -> Unit, onAbout: () -> Unit)
             }
         }
         PicturesPart(onPictures)
-        Words("Sleep timer", Modifier.padding(top = 22.dp, bottom = 12.dp), 20)
+        Row(Modifier.padding(top = 22.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Words("Sleep timer", size = 20)
+            val left by produceState(Sleep.left(sleep), sleep) {
+                while (sleep != null) {
+                    value = Sleep.left(sleep)
+                    delay(1000)
+                }
+                value = null
+            }
+            left?.let { Words("stops $it", size = 15, color = look.muted) }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (m in listOf(0, 15, 30, 60)) Chip(if (m == 0) "Off" else "$m min", sleep == m, { Sleep.minutes.value = m })
+            Chip("Off", sleep == null, { Sleep.timer.value = null })
+            for (m in listOf(15, 30, 60)) Chip("$m min", (sleep as? Sleep.Timer.Minutes)?.minutes == m, { Sleep.timer.value = Sleep.Timer.Minutes(m) })
+            Chip("End of song", sleep is Sleep.Timer.Song, { Sleep.timer.value = Sleep.Timer.Song() })
         }
         val context = LocalContext.current
         Column(Modifier.padding(top = 14.dp)) {

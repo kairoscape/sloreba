@@ -12,16 +12,18 @@ import android.widget.RemoteViews
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.kairoscape.sloreba.library.coverOf
 import com.kairoscape.sloreba.MainActivity
 import com.kairoscape.sloreba.R
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import kotlin.concurrent.thread
 
 /** The small player on the home screen. */
 class Widget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val memory = Memory(context)
-        show(context, memory.title, memory.artist, false, null)
+        // The player draws it, if it has a song; else what played last.
+        if (PlaybackService.player?.currentMediaItem != null) PlaybackService.draw?.invoke() else rest(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -75,7 +77,10 @@ class Widget : AppWidgetProvider() {
             null
         }
 
+        @Volatile private var drawn = 0                      // so that a slow rest() doesn't draw over what came after it
+
         fun show(context: Context, title: String, artist: String, playing: Boolean, cover: Bitmap?) {
+            drawn++
             val manager = manager(context) ?: return
             fun send(what: String) = PendingIntent.getBroadcast(
                 context, 0, Intent(context, Widget::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -98,6 +103,18 @@ class Widget : AppWidgetProvider() {
             try {
                 manager.updateAppWidget(ComponentName(context, Widget::class.java), views)
             } catch (_: RuntimeException) {                  // the home screen of this phone doesn't take it
+            }
+        }
+
+        /** What played last, with its cover, and a button to go on. */
+        fun rest(context: Context) {
+            val app = context.applicationContext
+            if (!there(app)) return
+            val turn = drawn
+            thread {
+                val memory = Memory(app)
+                val cover = memory.song?.let { coverOf(app, it, 144) }
+                if (turn == drawn) show(app, memory.title, memory.artist, false, cover)
             }
         }
 
