@@ -1,6 +1,6 @@
 # Sloreba for Android: where it stands
 
-Updated 31 December 2026. How to build it: [README.md](README.md).
+Updated 1 January 2027. How to build it: [README.md](README.md).
 
 ## Done
 - Sound engine in C++ (`app/src/main/cpp`), the same sound as on the computer. Media3 plays, Compose draws.
@@ -44,10 +44,19 @@ Updated 31 December 2026. How to build it: [README.md](README.md).
 - Once all music was distorted: `SoundProcessor` handed the player its whole buffer instead of only the new sound, so
   half of what was heard was left over from before. Fixed;
   `SoundProcessorTest` fails without the fix (3 s of song became 6 s of sound).
+- 1.2.0, after two audits: the app's own screens use the service's `ExoPlayer` (`PlaybackService.player`); the
+  `MediaController` only keeps the service alive. Outside the app nobody sees the queue (`SpeedPlayer` takes
+  `COMMAND_GET_TIMELINE` away), because Media3 otherwise works through all of it with every change. `Backdrop` draws
+  nothing while the music is paused. `Modifier.wipes` in `ui/Parts.kt` has the gestures.
+- Songs that are converted or trimmed first (floats, many MP3 and AAC files) pass two sound steps, and then Media3 says
+  "end of stream" again and again. `SoundProcessor` let the reverb ring out each time, so the last song never ended.
+  `SongPlayerTest` fails without the fix.
 
 ## Not done
+- **Volume of the presets:** they are 5 to 10 dB quieter than the original, the room kept free so that bass never
+  distorts. Louder is possible (measured: +2 to +5 dB), but loud recordings are then limited by up to 5 dB. The owner
+  decides by ear. It has to change in `src/dsp.py` and `effects.cpp` together.
 - An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
-- What the drifting picture costs in battery: not measured. In themes that stand still it is the only thing that moves.
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, changing a song's details, fading from one song into the next, Android Auto (Google
   checks car apps separately), seamless change between songs of different sample rates.

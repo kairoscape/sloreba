@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,8 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,7 +47,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -93,7 +93,7 @@ private fun font(): FontFamily = cabin ?: LocalContext.current.assets.let { a ->
 @Composable
 fun Words(
     text: String, modifier: Modifier = Modifier, size: Int = 16, color: Color = LocalLook.current.text,
-    weight: FontWeight = FontWeight.SemiBold, lines: Int = 1, align: TextAlign = TextAlign.Start,
+    weight: FontWeight = if (size >= 19) FontWeight.Bold else if (color == LocalLook.current.muted) FontWeight.Medium else FontWeight.SemiBold, lines: Int = 1, align: TextAlign = TextAlign.Start,
 ) = BasicText(
     text, modifier, TextStyle(color = color, fontSize = size.sp, fontWeight = weight, fontFamily = font(), textAlign = align, fontFeatureSettings = "tnum"),
     overflow = TextOverflow.Ellipsis, maxLines = lines,
@@ -177,20 +177,20 @@ fun Chip(text: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
 
 /**
  * Follows a finger that goes sideways or taps, and leaves the rest to the page that scrolls. Says where the
- * finger is, from 0 to 1, and when it is done.
+ * finger is, from 0 to 1, and when it taps twice.
  */
-private fun Modifier.sideways(onMove: (Float) -> Unit, onDone: () -> Unit, edge: Dp): Modifier = pointerInput(Unit) {
+private fun Modifier.sideways(onMove: (Float) -> Unit, onTwice: () -> Unit, edge: Dp): Modifier = pointerInput(Unit) {
     val e = edge.toPx()
+    var tapped = 0L
     fun f(x: Float) = ((x - e) / max(1f, size.width - 2 * e)).coerceIn(0f, 1f)
     awaitEachGesture {
         val down = awaitFirstDown()
         val moved = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume(); onMove(f(change.position.x)) }
         if (moved != null) {
             horizontalDrag(moved.id) { it.consume(); onMove(f(it.position.x)) }
-            onDone()
         } else if (currentEvent.changes.all { !it.pressed && !it.isConsumed }) {
-            onMove(f(down.position.x))
-            onDone()
+            if (down.uptimeMillis - tapped < viewConfiguration.doubleTapTimeoutMillis) onTwice() else onMove(f(down.position.x))
+            tapped = down.uptimeMillis
         }
     }
 }
@@ -199,7 +199,7 @@ private fun Modifier.sideways(onMove: (Float) -> Unit, onDone: () -> Unit, edge:
 @Composable
 private fun room(dp: Int): Dp = (dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)).dp
 
-/** Label, slider, value. rest: where nothing is changed, marked with a dot and easy to hit. */
+/** Label, slider, value. rest: where nothing is changed, marked with a dot and easy to hit; two taps go back to it. */
 @Composable
 fun SliderRow(
     label: String, value: Float, from: Float, to: Float, step: Float, shown: String, onChange: (Float) -> Unit,
@@ -228,7 +228,7 @@ fun SliderRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Words(label, Modifier.width(room(62)))
-        Canvas(Modifier.weight(1f).height(48.dp).sideways(::set, {}, 10.dp)) {
+        Canvas(Modifier.weight(1f).height(48.dp).sideways(::set, { change(rest ?: from) }, 10.dp)) {
             val r = 10.dp.toPx()
             val y = size.height / 2
             val thick = 7.dp.toPx()
@@ -264,57 +264,24 @@ fun SwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** The song's shape with a needle where it is now. Tap or drag to jump. */
-@Composable
-fun Waveform(wave: FloatArray?, fraction: () -> Float, onMove: (Float) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier, needle: Boolean = true) {
-    val look = LocalLook.current
-    val move by rememberUpdatedState(onMove)
-    val done by rememberUpdatedState(onDone)
-    val grown = remember { Animatable(if (wave == null) 0f else 1f) }        // the shape grows out of the line once it is known
-    LaunchedEffect(wave == null) { if (wave == null) grown.snapTo(0f) else grown.animateTo(1f, brisk(450)) }
-    Box(
-        modifier.sideways({ move(it) }, { done() }, 0.dp).semantics { contentDescription = "Song position" }.drawWithCache {
-            val w = size.width
-            val h = size.height
-            val bar = 2.6.dp.toPx()
-            val n = wave?.let { minOf(it.size, (w / 4.6.dp.toPx()).toInt()).coerceAtLeast(1) } ?: 0
-            val bars = Path()
-            for (i in 0 until n) {                           // each as loud as the loudest part it stands for
-                var v = 0f
-                for (k in i * wave!!.size / n until max((i + 1) * wave.size / n, i * wave.size / n + 1)) v = max(v, wave[k])
-                val high = max(3.dp.toPx(), (.08f + .92f * v.pow(1.25f)) * h)
-                val x = i * w / n + (w / n - bar) / 2
-                bars.addRoundRect(androidx.compose.ui.geometry.RoundRect(x, (h - high) / 2, x + bar, (h + high) / 2, CornerRadius(bar / 2)))
-            }
-            val played = Brush.horizontalGradient(listOf(look.accentFar, look.accent), 0f, w)
-            val thin = 2.dp.toPx()
-            onDrawBehind {
-                val head = (fraction() * w).coerceIn(0f, w)
-                if (wave == null) {
-                    drawRect(look.groove, Offset(0f, h / 2 - thin / 2), Size(w, thin))
-                    drawRect(played, Offset(0f, h / 2 - thin / 2), Size(head, thin))
-                } else scale(1f, grown.value.coerceAtLeast(.01f)) {
-                    clipRect(left = head) { drawPath(bars, look.waveRest) }
-                    clipRect(right = head) { drawPath(bars, played) }
-                }
-                val high = minOf(h, 24.dp.toPx()).let { it + (h - it) * grown.value }
-                if (needle && head > 0) drawRect(look.text, Offset((head - thin / 2).coerceIn(0f, w - thin), (h - high) / 2), Size(thin, high))
-            }
-        },
-    )
-}
+private const val BARS = 120
 
 /**
- * The song's shape in a circle around its picture, from the top and with the clock. Dragging along it
- * jumps there.
+ * The song's shape in a circle around its picture, from the top and with the clock. Dragging along it jumps there;
+ * inside it a tap is onTap. said: where it is, in words, for who can't see it.
  */
 @Composable
-fun Ring(wave: FloatArray?, fraction: () -> Float, onMove: ((Float) -> Unit)?, onDone: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun Ring(
+    wave: FloatArray?, fraction: () -> Float, onMove: ((Float) -> Unit)?, onDone: () -> Unit, modifier: Modifier = Modifier,
+    said: () -> String = { "" }, onTap: () -> Unit = {}, content: @Composable () -> Unit,
+) {
     val look = LocalLook.current
     val ahead = look.text.copy(alpha = .42f)
     val move by rememberUpdatedState(onMove)
     val done by rememberUpdatedState(onDone)
     val now by rememberUpdatedState(fraction)
+    val words by rememberUpdatedState(said)
+    val tap by rememberUpdatedState(onTap)
     val grown = remember { Animatable(if (wave == null) 0f else 1f) }
     LaunchedEffect(wave == null) { if (wave == null) grown.snapTo(0f) else grown.animateTo(1f, brisk(450)) }
     val band = 34.dp
@@ -322,7 +289,10 @@ fun Ring(wave: FloatArray?, fraction: () -> Float, onMove: ((Float) -> Unit)?, o
         fun at(p: Offset) = (atan2(p.x - size.width / 2f, size.height / 2f - p.y) / (2 * PI.toFloat())).let { if (it < 0) it + 1 else it }
         awaitEachGesture {
             val down = awaitFirstDown()
-            if ((down.position - Offset(size.width / 2f, size.height / 2f)).getDistance() < size.width / 2f - (band + 10.dp).toPx()) return@awaitEachGesture
+            if ((down.position - Offset(size.width / 2f, size.height / 2f)).getDistance() < size.width / 2f - (band + 10.dp).toPx()) {
+                if (waitForUpOrCancellation() != null) tap()
+                return@awaitEachGesture
+            }
             down.consume()
             var last = at(down.position)
             move?.invoke(last)
@@ -336,24 +306,74 @@ fun Ring(wave: FloatArray?, fraction: () -> Float, onMove: ((Float) -> Unit)?, o
         }
     }
     Box(
-        modifier.then(touch).semantics { contentDescription = "Song position" }.drawBehind {
-            val n = 120
+        modifier.then(touch).semantics {
+            contentDescription = "Song position"
+            if (onMove != null) {
+                stateDescription = words()
+                progressBarRangeInfo = ProgressBarRangeInfo((now() * 100).roundToInt() / 100f, 0f..1f)
+                setProgress { move?.invoke(it.coerceIn(0f, 1f)); done(); true }
+            }
+        }.drawWithCache {
+            // Where each bar stands, how long it is and its colour: only once, and not each time the needle moves.
             val inner = size.width / 2 - band.toPx() + 8.dp.toPx()
             val most = size.width / 2 - inner - 1.dp.toPx()
-            val head = now() * n
-            for (i in 0 until n) {
+            val least = 3.dp.toPx()
+            val middle = Offset(size.width / 2, size.height / 2)
+            val ways = Array(BARS) { i -> (2 * PI.toFloat() * i / BARS).let { Offset(sin(it), -cos(it)) } }
+            val long = FloatArray(BARS) { i ->
                 var v = .1f
-                if (wave != null) for (k in i * wave.size / n until max((i + 1) * wave.size / n, i * wave.size / n + 1)) v = max(v, wave[k])
-                val far = inner + max(3.dp.toPx(), most * v.pow(1.25f) * grown.value)
-                val a = 2 * PI.toFloat() * i / n
-                val d = Offset(sin(a), -cos(a))
-                drawLine(if (i < head) lerp(look.accentFar, look.accent, i / n.toFloat()) else ahead, center + d * inner, center + d * far, 3.dp.toPx(), StrokeCap.Round)
+                if (wave != null) for (k in i * wave.size / BARS until max((i + 1) * wave.size / BARS, i * wave.size / BARS + 1)) v = max(v, wave[k])
+                most * v.pow(1.25f)
             }
-            val a = 2 * PI.toFloat() * now()
-            drawCircle(look.text, 5.dp.toPx(), center + Offset(sin(a), -cos(a)) * (inner - 1.dp.toPx()))
+            val played = Array(BARS) { lerp(look.accentFar, look.accent, it / BARS.toFloat()) }
+            onDrawBehind {
+                val at = now()
+                for (i in 0 until BARS) {
+                    val far = inner + max(least, long[i] * grown.value)
+                    drawLine(if (i < at * BARS) played[i] else ahead, middle + ways[i] * inner, middle + ways[i] * far, 3.dp.toPx(), StrokeCap.Round)
+                }
+                val a = 2 * PI.toFloat() * at
+                drawCircle(look.text, 5.dp.toPx(), middle + Offset(sin(a), -cos(a)) * (inner - 1.dp.toPx()))
+            }
         },
         Alignment.Center,
     ) { Box(Modifier.fillMaxSize().padding(band)) { content() } }
+}
+
+enum class Way { Left, Right, Up, Down }
+
+/**
+ * A finger that wipes over the screen: to a side, up or down. Whatever lies there and wants the finger for itself
+ * (a slider, the ring, a list) keeps it. onWipe says whether it means something, and then the finger is taken.
+ */
+fun Modifier.wipes(onWipe: (Way) -> Boolean): Modifier = composed {
+    val wipe by rememberUpdatedState(onWipe)
+    val touch = LocalHapticFeedback.current
+    pointerInput(Unit) {
+        val far = 56.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var mine: Way? = null
+            while (true) {
+                val finger = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (!finger.pressed || mine == null && finger.isConsumed) break
+                val way = finger.position - down.position
+                if (mine == null && way.getDistance() > viewConfiguration.touchSlop) {
+                    mine = if (abs(way.x) > abs(way.y) * 1.4f) (if (way.x < 0) Way.Left else Way.Right)
+                    else if (abs(way.y) > abs(way.x) * 1.4f) (if (way.y < 0) Way.Up else Way.Down) else break
+                }
+                if (mine != null) {
+                    finger.consume()
+                    val so = when (mine) { Way.Left -> -way.x; Way.Right -> way.x; Way.Up -> -way.y; Way.Down -> way.y }
+                    if (so > far) {
+                        if (wipe(mine)) touch.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                        break
+                    }
+                }
+            }
+            while (currentEvent.changes.any { it.pressed }) awaitPointerEvent().changes.forEach { if (mine != null) it.consume() }
+        }
+    }
 }
 
 fun clock(seconds: Float): String {

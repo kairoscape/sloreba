@@ -33,9 +33,11 @@ class Theme(val id: String, val name: String, val scene: String?, private val al
                 colors(data.optJSONObject("dark")), colors(data.optJSONObject("light")))
         }
 
+        fun of(context: Context, id: String): Theme = parse(id, context.assets.open("themes/$id.json").bufferedReader().use { it.readText() })
+
         /** The default one first, those that move last. */
         fun all(context: Context): List<Theme> = context.assets.list("themes").orEmpty().filter { it.endsWith(".json") }
-            .map { f -> parse(f.removeSuffix(".json"), context.assets.open("themes/$f").bufferedReader().use { it.readText() }) }
+            .map { of(context, it.removeSuffix(".json")) }
             .sortedWith(compareBy({ it.id != DEFAULT }, { it.scene != null }, { it.name }))
     }
 }
@@ -85,8 +87,14 @@ val LocalLook = staticCompositionLocalOf<Look> { error("no theme") }
 /** Which theme is on, and dark or light. */
 class Taste(private val context: Context) {
     private val store = context.getSharedPreferences("look", Context.MODE_PRIVATE)
-    val themes: List<Theme> = Theme.all(context)
-    val theme = MutableStateFlow(themes.firstOrNull { it.id == store.getString("theme", null) } ?: themes.first())
+    val themes: List<Theme> by lazy { Theme.all(context) }              // at the start only the one that is on
+    val theme = MutableStateFlow(
+        try {
+            Theme.of(context, store.getString("theme", null) ?: Theme.DEFAULT)
+        } catch (_: java.io.IOException) {                   // it is gone
+            Theme.of(context, Theme.DEFAULT)
+        },
+    )
     val light = MutableStateFlow(store.getBoolean("light", false))
 
     fun choose(t: Theme) {

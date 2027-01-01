@@ -56,10 +56,10 @@ fun LyricsView(model: AppModel, now: Now, lyrics: Lyrics, onClose: () -> Unit, o
     val list = rememberLazyListState()
     var line by remember(lyrics) { mutableIntStateOf(lyrics.at(model.position())) }
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(lyrics, now.id) {
+    LaunchedEffect(lyrics, now.id, now.playing) {
         while (lyrics.timed) {
             line = lyrics.at(model.position() + .15f)
-            delay(100)
+            delay(if (now.playing) 100 else 1000)
         }
     }
     LaunchedEffect(list) {

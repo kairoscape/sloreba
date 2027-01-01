@@ -1,9 +1,12 @@
 package com.kairoscape.sloreba.play
 
-import android.Manifest
+import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.Manifest
+import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.edit
 import androidx.media3.common.C
@@ -39,6 +42,8 @@ class Memory(private val context: Context) {
     /** What played last, for the widget. */
     val title get() = store.getString("title", null).orEmpty()
     val artist get() = store.getString("artist", null).orEmpty()
+    val song: Uri? get() = store.getString("ids", null)?.split(',')?.getOrNull(store.getInt("index", 0))?.toLongOrNull()
+        ?.let { ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it) }
 
     val shuffle get() = store.getBoolean("shuffle", false)
     val repeat get() = store.getInt("repeat", Player.REPEAT_MODE_ALL)

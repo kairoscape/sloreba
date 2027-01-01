@@ -1,43 +1,46 @@
 package com.kairoscape.sloreba
 
-import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.Manifest
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.SystemBarStyle
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,6 +52,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.kairoscape.sloreba.library.findSongs
 import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.Texts
@@ -58,6 +62,7 @@ import com.kairoscape.sloreba.play.Watching
 import com.kairoscape.sloreba.sound.Sound
 import com.kairoscape.sloreba.ui.AboutSheet
 import com.kairoscape.sloreba.ui.Backdrop
+import com.kairoscape.sloreba.ui.brisk
 import com.kairoscape.sloreba.ui.CutSheet
 import com.kairoscape.sloreba.ui.LibraryAsks
 import com.kairoscape.sloreba.ui.LibraryScreen
@@ -70,6 +75,7 @@ import com.kairoscape.sloreba.ui.PickSheet
 import com.kairoscape.sloreba.ui.PlacesSheet
 import com.kairoscape.sloreba.ui.PlayerScreen
 import com.kairoscape.sloreba.ui.QueueSheet
+import com.kairoscape.sloreba.ui.rememberArt
 import com.kairoscape.sloreba.ui.SettingsSheet
 import com.kairoscape.sloreba.ui.Sheet
 import com.kairoscape.sloreba.ui.Show
@@ -78,10 +84,8 @@ import com.kairoscape.sloreba.ui.SongSheet
 import com.kairoscape.sloreba.ui.SortSheet
 import com.kairoscape.sloreba.ui.SoundSheet
 import com.kairoscape.sloreba.ui.ToListSheet
-import com.kairoscape.sloreba.ui.brisk
-import com.kairoscape.sloreba.ui.rememberArt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -211,7 +215,7 @@ class MainActivity : ComponentActivity() {
         val art = rememberArt(model, player, show)
         LaunchedEffect(now?.playing) { if (now?.playing == true) showOutside() }
         Box(Modifier.fillMaxSize()) {
-            Backdrop(player, art, show)
+            Backdrop(player, now?.playing == true, art, show)
             AnimatedContent(
                 player, Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility).imePadding(), label = "screen",
                 // The new screen rises, the old one sinks back and fades behind it.
@@ -238,7 +242,6 @@ class MainActivity : ComponentActivity() {
                     Over.About -> AboutSheet()
                     Over.Sorting -> SortSheet(sort) {
                         model.sort(it)
-                        list.requestScrollToItem(0)
                         close()
                     }
                     Over.CutOff -> CutSheet { close(); phoneSettings() }
@@ -330,6 +333,8 @@ class MainActivity : ComponentActivity() {
         intent.action = null                                 // once, not again when the phone is turned
         if (file.scheme != "content") return
         lifecycleScope.launch {
+            val known = withContext(Dispatchers.IO) { ofThisPhone(file) }
+            if (known != null) return@launch model.open(known)
             val name = withContext(Dispatchers.IO) {
                 try {
                     contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -339,6 +344,14 @@ class MainActivity : ComponentActivity() {
             }
             model.open(file, name?.substringBeforeLast('.')?.take(200)?.ifEmpty { null } ?: "Opened song")
         }
+    }
+
+    /** The song of this phone that is behind such an address, if it is one. */
+    private fun ofThisPhone(file: Uri): Song? = try {
+        val at = if (file.authority == MediaStore.AUTHORITY) file else if (Build.VERSION.SDK_INT >= 29 && DocumentsContract.isDocumentUri(this, file)) MediaStore.getMediaUri(this, file) else null
+        at?.lastPathSegment?.toLongOrNull()?.let { id -> findSongs(this).firstOrNull { it.id == id } }
+    } catch (_: RuntimeException) {                          // not allowed to see the songs, or an address of its own kind
+        null
     }
 
     override fun onNewIntent(intent: Intent) {

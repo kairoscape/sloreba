@@ -1,6 +1,7 @@
 package com.kairoscape.sloreba.library
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -8,11 +9,13 @@ import android.util.LruCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
@@ -32,7 +35,10 @@ class Waves(private val context: Context) {
         return withContext(Dispatchers.IO) {
             one.withLock {
                 val file = File(folder, "${song.id}-${song.added}")
-                val wave = read(file) ?: listen(song)?.also { write(file, it) }
+                val wave = read(file) ?: run {
+                    delay(300)                               // the song itself comes first; and who skips through songs needs none of them
+                    listen(song)?.also { write(file, it) }
+                }
                 wave?.also { known.put(song.id, it) }
             }
         }
@@ -117,13 +123,14 @@ class Waves(private val context: Context) {
             if (slot == MediaCodec.INFO_TRY_AGAIN_LATER) waited++
             if (slot < 0) continue
             if (info.size > 0 && ++got > 1) {
-                val x = codec.getOutputBuffer(slot)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
-                val stereo = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                val format = codec.outputFormat
+                val x = samples(codec.getOutputBuffer(slot)!!, if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) format.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT)
+                val stereo = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                 var i = 0
-                while (i + stereo <= x.limit()) {
-                    var peak = 0
-                    for (c in 0 until stereo) peak = max(peak, abs(x[i + c].toInt()))
-                    sum += (peak / 32768.0) * (peak / 32768.0)
+                while (i + stereo <= x.size) {
+                    var peak = 0f
+                    for (c in 0 until stereo) peak = max(peak, abs(x[i + c]))
+                    sum += peak * peak
                     count++
                     i += stereo
                 }
@@ -132,6 +139,17 @@ class Waves(private val context: Context) {
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
         return if (count == 0) 0f else sqrt(sum / count).toFloat()
+    }
+
+    /** From -1 to 1. Studio files have 24 or 32 bits, or floats. */
+    private fun samples(from: ByteBuffer, encoding: Int): FloatArray {
+        val b = from.order(ByteOrder.nativeOrder())
+        return when (encoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> b.asFloatBuffer().let { x -> FloatArray(x.limit()) { x[it].takeIf(Float::isFinite) ?: 0f } }
+            AudioFormat.ENCODING_PCM_32BIT -> b.asIntBuffer().let { x -> FloatArray(x.limit()) { x[it] / 2147483648f } }
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> b.slice().let { x -> FloatArray(x.limit() / 3) { (x[it * 3 + 2].toInt() * 256 + (x[it * 3 + 1].toInt() and 255)) / 32768f } }
+            else -> b.asShortBuffer().let { x -> FloatArray(x.limit()) { x[it] / 32768f } }
+        }
     }
 
     private companion object {

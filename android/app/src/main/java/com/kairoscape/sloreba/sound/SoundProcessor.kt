@@ -29,6 +29,7 @@ class SoundProcessor(private val make: (Int) -> Engine? = Engine::of) : BaseAudi
     private var next = AudioFormat.NOT_SET
     private var configured = false               // another song was announced
     private var ended = false
+    private var rung = false                     // what was still inside has come out
     private var fed = 0L                         // frames of this song that went in
     private var made = 0L                        // frames that came out since it began
 
@@ -95,12 +96,15 @@ class SoundProcessor(private val make: (Int) -> Engine? = Engine::of) : BaseAudi
     override fun onQueueEndOfStream() {
         val e = engine
         ended = true
-        if (e == null || fed == 0L) return
+        // With another step before this one the player says it again and again, until nothing comes out any more.
+        if (e == null || fed == 0L || rung) return
         follow(e)
         when {
             last -> take(e, e.finish(RING_OUT))
             configured && next.sampleRate != e.sampleRate -> take(e, e.finish(SHORT_RING))
+            else -> return
         }
+        rung = true
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
@@ -118,6 +122,7 @@ class SoundProcessor(private val make: (Int) -> Engine? = Engine::of) : BaseAudi
         }
         engine?.let(::follow)
         ended = false
+        rung = false
         configured = false
         last = false
         fed = 0

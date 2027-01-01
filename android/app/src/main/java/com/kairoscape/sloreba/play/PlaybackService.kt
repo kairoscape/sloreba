@@ -14,39 +14,42 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
-import androidx.media3.session.CommandButton
-import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
-import com.kairoscape.sloreba.MainActivity
-import com.kairoscape.sloreba.R
+import com.kairoscape.sloreba.library.coverOf
 import com.kairoscape.sloreba.library.Entry
 import com.kairoscape.sloreba.library.Lists
-import com.kairoscape.sloreba.library.coverOf
+import com.kairoscape.sloreba.MainActivity
+import com.kairoscape.sloreba.R
 import com.kairoscape.sloreba.sound.Sound
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 
 /** Plays in the background: with the screen off, from the lock screen, from headphones. */
@@ -54,11 +57,12 @@ import kotlinx.coroutines.withContext
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var player: Player
+    private lateinit var player: ExoPlayer
     private lateinit var memory: Memory
     private lateinit var covers: Covers
     private lateinit var before: Deferred<MediaItemsWithStartPosition?>        // read once at the start, for whoever asks first
     private var session: MediaLibrarySession? = null
+    private val playing = MutableStateFlow(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +75,8 @@ class PlaybackService : MediaLibraryService() {
         player.shuffleModeEnabled = memory.shuffle
         player.repeatMode = memory.repeat
         player.addListener(listener)
+        PlaybackService.player = player
+        draw = ::widget
         val outside = SpeedPlayer(player)
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -106,9 +112,15 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { Watching.allowed.drop(1).collect { triggerNotificationUpdate() } }
         scope.launch { Lists.hearts.drop(1).collect { session?.setMediaButtonPreferences(heart()) } }
         scope.launch {
-            Sleep.minutes.collectLatest { minutes ->
-                if (minutes == 0) return@collectLatest
-                delay(minutes * 60_000L)
+            combine(Sleep.timer, playing) { timer, playing -> timer to playing }.distinctUntilChanged().collectLatest { (timer, playing) ->
+                player.pauseAtEndOfMediaItems = timer is Sleep.Timer.Song
+                if (timer !is Sleep.Timer.Minutes || !playing) return@collectLatest
+                timer.run()
+                try {
+                    delay(timer.leftMs)
+                } finally {                                  // it waits while the music does
+                    timer.rest()
+                }
                 try {
                     for (step in 40 downTo 1) {              // softly
                         player.volume = step / 40f
@@ -117,8 +129,9 @@ class PlaybackService : MediaLibraryService() {
                     player.pause()
                 } finally {                                  // also when it was put off meanwhile
                     player.volume = 1f
+                    // Still to play: it was only between two songs, and gets quiet again in the next one.
+                    if (!player.playWhenReady) Sleep.timer.compareAndSet(timer, null)
                 }
-                Sleep.minutes.value = 0
             }
         }
         scope.launch {                                       // go on where it stopped, once the songs are read
@@ -204,9 +217,17 @@ class PlaybackService : MediaLibraryService() {
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_TIMELINE_CHANGED)) widget()
         }
 
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = Cut.playing(this@PlaybackService, playWhenReady)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            Cut.playing(this@PlaybackService, playWhenReady)
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) Sleep.timer.value = null        // that song was the last one
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) Sleep.timer.value = null        // nothing is left to stop
+        }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playing.value = isPlaying
             if (isPlaying) failures = 0 else if (player.mediaItemCount > 0) memory.savePlace(player)
         }
 
@@ -252,7 +273,10 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         if (player.mediaItemCount > 0) memory.savePlace(player)
         Cut.playing(this, false)
-        if (Widget.there(this)) Widget.show(this, memory.title, memory.artist, false, null)
+        PlaybackService.player = null
+        draw = null
+        Sleep.timer.value = null
+        Widget.rest(this)
         Sound.save(this)
         scope.cancel()
         session?.release()
@@ -262,8 +286,16 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val CHANNEL = "playing"
-        val HEART = SessionCommand("heart", Bundle.EMPTY)
+    companion object {
+        private const val CHANNEL = "playing"
+        private val HEART = SessionCommand("heart", Bundle.EMPTY)
+
+        /** For the app's own screens, on the main thread. null: the service isn't there. */
+        var player: ExoPlayer? = null
+            private set
+
+        /** Draws the widget anew. null: the service isn't there. */
+        var draw: (() -> Unit)? = null
+            private set
     }
 }

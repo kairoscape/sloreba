@@ -3,6 +3,7 @@ package com.kairoscape.sloreba.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -35,6 +36,7 @@ fun ColumnScope.AboutSheet() {
     val look = LocalLook.current
     val context = LocalContext.current
     var licences by remember { mutableStateOf(false) }
+    BackHandler(licences) { licences = false }
     if (licences) return Licences()
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     Column(Modifier.padding(start = 26.dp, end = 26.dp, top = 18.dp, bottom = 12.dp)) {

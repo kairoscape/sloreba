@@ -22,8 +22,8 @@ android {
         applicationId = "com.kairoscape.sloreba"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }  // the last one: Chromebooks, emulators
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
@@ -76,7 +76,7 @@ androidComponents {
     onVariants { variant ->
         val share = tasks.register<ShareAssets>("share${variant.name.replaceFirstChar(Char::uppercase)}Assets") {
             from(shared.dir("themes")) { into("themes") }
-            from(shared.dir("fonts")) { into("fonts"); include("*.ttf") }
+            from(shared.dir("fonts")) { into("fonts"); include("*.ttf"); exclude("Cabin-Regular.ttf") }
             from(shared.dir("fonts")) { into("licences"); include("OFL.txt") }
             from(shared.file("../LICENSE")) { into("licences"); rename { "GPL-3.0.txt" } }
             from(shared.file("../licenses/Apache-2.0.txt")) { into("licences") }

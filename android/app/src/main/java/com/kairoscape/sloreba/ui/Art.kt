@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -202,6 +203,7 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
     val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG or Paint.ANTI_ALIAS_FLAG) }
     val tiles = remember(art) { BitmapShader(art.image, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR) }
     val matrix = remember { Matrix() }
+    val fading = remember(art, look) { Fading(tiles) }
     Canvas(Modifier.fillMaxSize()) {
         val (at, radius) = show.lens ?: return@Canvas               // read here, so that it keeps up with the ring
         val (x, y) = at
@@ -223,20 +225,22 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
         )
         tiles.setLocalMatrix(matrix)
 
-        val around = behind[2] * (AROUND + (1 - AROUND) * rest)
-        val icons = around * (rest + (1 - rest) * minOf(1f, behind[0]))
-        val words = minOf(around, behind[1] * .55f)
-        val stops = if (aside) listOf(0f to icons, bar * 2 to minOf(around, behind[1]), size.height to minOf(around, behind[1]))
-        else listOf(
-            0f to icons, bar * .8f to icons, minOf(bar * 1.9f, y) to around, y + radius * .55f to around, y + radius * 1.12f to words,
-            minOf(size.height, middle + high / 2) to if (art.own) 0f else words,
-        )
-        val fade = LinearGradient(
-            0f, 0f, 0f, size.height, stops.map { ((it.second + (words - it.second) * read) * 255).toInt().coerceIn(0, 255) shl 24 }.toIntArray(),
-            stops.map { (it.first / size.height).coerceIn(0f, 1f) }.toFloatArray(), Shader.TileMode.CLAMP,
-        )
+        fading.fit(size, show.lens, rest, read, bar) {
+            val around = behind[2] * (AROUND + (1 - AROUND) * rest)
+            val icons = around * (rest + (1 - rest) * minOf(1f, behind[0]))
+            val words = minOf(around, behind[1] * .55f)
+            val stops = if (aside) listOf(0f to icons, bar * 2 to minOf(around, behind[1]), size.height to minOf(around, behind[1]))
+            else listOf(
+                0f to icons, bar * .8f to icons, minOf(bar * 1.9f, y) to around, y + radius * .55f to around, y + radius * 1.12f to words,
+                minOf(size.height, middle + high / 2) to if (art.own) 0f else words,
+            )
+            LinearGradient(
+                0f, 0f, 0f, size.height, stops.map { ((it.second + (words - it.second) * read) * 255).toInt().coerceIn(0, 255) shl 24 }.toIntArray(),
+                stops.map { (it.first / size.height).coerceIn(0f, 1f) }.toFloatArray(), Shader.TileMode.CLAMP,
+            )
+        }
         drawIntoCanvas {
-            paint.shader = ComposeShader(tiles, fade, PorterDuff.Mode.DST_IN)
+            paint.shader = fading.shader
             it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
             paint.shader = tiles
             paint.alpha = (behind[2] * (1 - read) * 255).toInt()
@@ -244,6 +248,23 @@ fun Picture(art: Art, show: Show, seconds: () -> Float) {
             paint.alpha = 255
         }
         drawCircle(look.text.copy(alpha = .3f * (1 - read)), radius, at, style = Stroke(1.dp.toPx()))
+    }
+}
+
+/** How the picture fades towards the words. Made anew only when something about it changed, not for every step of the drift. */
+private class Fading(private val tiles: Shader) {
+    private var size = Size.Unspecified
+    private var lens: Lens? = null
+    private var rest = -1f
+    private var read = -1f
+    private var bar = -1f
+    var shader: Shader = tiles
+        private set
+
+    fun fit(size: Size, lens: Lens?, rest: Float, read: Float, bar: Float, make: () -> Shader) {
+        if (size == this.size && lens == this.lens && rest == this.rest && read == this.read && bar == this.bar) return
+        this.size = size; this.lens = lens; this.rest = rest; this.read = read; this.bar = bar
+        shader = ComposeShader(tiles, make(), PorterDuff.Mode.DST_IN)
     }
 }
 

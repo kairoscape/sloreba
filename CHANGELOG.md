@@ -10,6 +10,23 @@
 - **Lyrics you add while a song is just opening** stay on the screen.
 - **The small windows** are as large as what is in them, and can no longer be blown up to the whole screen.
 
+## Android 1.2.0 (not released yet)
+
+- **Songs end.** With many files the player never noticed that the last song was over: it went on playing silence and
+  kept the phone awake.
+- **New phones start slowed:** the first song plays with *Slowed + Reverb*. *Original* is one tap away.
+- **The sleep timer** shows when it stops, waits while the music is paused, and can stop at the end of the song.
+- **Gestures:** swipe sideways for the next or previous song, down to close the player, up for what is next. A tap inside
+  the ring plays and pauses. Two taps on a slider put it back.
+- **Paused, the player uses no power:** the picture stands still. While music plays it is drawn less often, and looks the same.
+- **A tap in a list of thousands of songs** answers sooner.
+- **Searching** starts at the first result, and the list is where you left it afterwards.
+- **The widget** shows the song and its cover at once, also when nothing plays.
+- **Songs opened from another app** have their cover, lyrics and wave, if they are on the phone.
+- **Voice messages and recorded calls** are no longer among the songs.
+- **Screen readers** can read and change the place in the song.
+- **Back** leaves the licences, not the whole page.
+
 ## Android 1.1.0 (not released yet)
 
 - **Lyrics:** give a song its words, from a file or by pasting them. With an .lrc file each line lights up when it is

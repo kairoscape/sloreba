@@ -5,12 +5,12 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,38 +22,40 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -65,17 +67,18 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.kairoscape.sloreba.AppModel
-import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.library.Lists
 import com.kairoscape.sloreba.library.Lyrics
 import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.library.Texts
+import com.kairoscape.sloreba.Now
+import com.kairoscape.sloreba.play.Sleep
 import com.kairoscape.sloreba.sound.Engine
 import com.kairoscape.sloreba.sound.MOST_BASS_DB
 import com.kairoscape.sloreba.sound.PRESETS
 import com.kairoscape.sloreba.sound.Sound
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private val EDGE = 24.dp                          // left and right of everything
 private val REST = 268.dp                        // what everything but the picture needs
@@ -98,10 +101,10 @@ fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> U
         value = song?.let { model.waves.of(it) }
     }
     val part = remember(at.id) { mutableFloatStateOf(if (at.seconds > 0) model.position() / at.seconds else 0f) }
-    LaunchedEffect(at.id, at.playing, at.seconds) {
+    LaunchedEffect(at.id, at.playing, at.seconds, show.quiet) {
         while (true) {
             if (at.seconds > 0) part.floatValue = (model.position() / at.seconds).coerceIn(0f, 1f)
-            delay(if (at.playing) 200 else 1000)
+            delay(if (!at.playing) 1000 else if (show.quiet) 500 else 250)          // the needle moves by less than a pixel in that time
         }
     }
 
@@ -137,7 +140,15 @@ fun PlayerScreen(model: AppModel, show: Show, covered: Boolean, onSound: () -> U
     HideStatusBar(quiet)
 
     SharedTransitionLayout(
-        Modifier.fillMaxSize().pointerInput(Unit) {
+        Modifier.fillMaxSize().wipes {
+            when (it) {
+                Way.Left -> model.skip(true)
+                Way.Right -> model.skip(false)
+                Way.Down -> model.open.value = false
+                Way.Up -> onQueue()
+            }
+            true
+        }.pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(false, PointerEventPass.Initial)
                 touched = true
@@ -237,6 +248,7 @@ private fun Controls(
         }
         held = null
     }
+    val page = rememberScrollState()                         // only on a low screen: else a finger that goes down closes the player
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // As much room below as the buttons take above: so everything is in the middle of the screen.
         val tall = maxHeight > maxWidth
@@ -244,11 +256,11 @@ private fun Controls(
             val high = maxHeight
             val room = if (tall) minOf(high - REST, maxWidth - EDGE * 2, 380.dp).coerceAtLeast(130.dp) else (high - EDGE).coerceAtMost(420.dp)
             val ring = @Composable {
-                Ring(wave, at, { held = it }, drop, stage.glide("ring").size(room)) { Box(Modifier.fillMaxSize().lensAt { show.lens = it }) }
+                Ring(wave, at, { held = it }, drop, stage.glide("ring").size(room), { "${clock(at() * now.seconds / sound.speed)} of ${clock(now.seconds / sound.speed)}" }, model::toggle) { Box(Modifier.fillMaxSize().lensAt { show.lens = it }) }
             }
             Row(Modifier.fillMaxSize().padding(horizontal = EDGE), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
                 if (!tall) ring()
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).heightIn(min = high), Arrangement.Center, Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f).verticalScroll(page, page.maxValue > 0).heightIn(min = high), Arrangement.Center, Alignment.CenterHorizontally) {
                     if (tall) ring()
                     Row(Modifier.padding(top = if (tall) 18.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                         val loved = now.id in hearts
@@ -261,10 +273,7 @@ private fun Controls(
                         if (onSong != null) IconButton(Icon.More, "More", onSong, Modifier.offset(x = 12.dp))
                         else Spacer(Modifier.width(48.dp))
                     }
-                    // As long as it is heard, not as long as it is in the file.
-                    val gone = clock(at() * now.seconds / sound.speed)
-                    val long = clock(now.seconds / sound.speed)
-                    Words("$gone  /  $long", Modifier.padding(top = 14.dp), 14, look.muted)
+                    Passed(at, now.seconds / sound.speed)
                     Row(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         IconButton(Icon.Shuffle, "Shuffle", model::shuffle, Modifier.offset(x = (-12).dp), now.shuffle)
                         SkipButton(false, { model.skip(false) })
@@ -302,6 +311,19 @@ private fun Controls(
             IconButton(Icon.Settings, "Theme and sleep timer", onSettings)
         }
     }
+}
+
+/**
+ * How much of the song was heard, and when the music stops by itself. As long as it is heard, not as long as it is in
+ * the file. On its own, so that a second that passes draws these few words again and not the whole screen.
+ */
+@Composable
+private fun Passed(at: () -> Float, seconds: Float) {
+    val place by rememberUpdatedState(at)
+    val timer by Sleep.timer.collectAsStateWithLifecycle()
+    val long by rememberUpdatedState(seconds)
+    val text by remember { derivedStateOf { listOfNotNull("${clock(place() * long)}  /  ${clock(long)}", Sleep.left(timer)?.let { "stops $it" }).joinToString("   ·   ") } }
+    Words(text, Modifier.padding(top = 14.dp), 14, LocalLook.current.muted)
 }
 
 @Composable

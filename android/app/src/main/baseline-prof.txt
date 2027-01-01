@@ -1,0 +1,3 @@
+# What the app itself needs at the start and while scrolling: made into machine code when it is installed.
+HSPLcom/kairoscape/sloreba/**->**(**)**
+Lcom/kairoscape/sloreba/**;

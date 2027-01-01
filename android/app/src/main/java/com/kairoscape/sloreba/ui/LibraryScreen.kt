@@ -6,41 +6,43 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -48,24 +50,24 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairoscape.sloreba.AppModel
+import com.kairoscape.sloreba.library.Lists
+import com.kairoscape.sloreba.library.plain
+import com.kairoscape.sloreba.library.Song
 import com.kairoscape.sloreba.Now
 import com.kairoscape.sloreba.Place
-import com.kairoscape.sloreba.Sort
-import com.kairoscape.sloreba.library.Lists
-import com.kairoscape.sloreba.library.Song
-import com.kairoscape.sloreba.library.plain
 import com.kairoscape.sloreba.play.Trouble
+import com.kairoscape.sloreba.Sort
 import kotlinx.coroutines.delay
 
 /** What can be asked for from the list of songs; the sheets are over everything, so they are elsewhere. */
@@ -83,9 +85,19 @@ interface LibraryAsks {
 fun LibraryScreen(model: AppModel, allowed: Boolean, covered: Boolean, list: LazyListState, asks: LibraryAsks) {
     val look = LocalLook.current
     val songs by model.songs.collectAsStateWithLifecycle()
-    val shown by model.shown.collectAsStateWithLifecycle()
+    val seen by model.shown.collectAsStateWithLifecycle()
+    val shown = seen.songs
     val place by model.place.collectAsStateWithLifecycle()
     val search by model.search.collectAsStateWithLifecycle()
+    val found = rememberLazyListState()                      // what is searched for has a place of its own; the list stays where it was
+    val rows = if (seen.found) found else list               // by what is shown: after the last letter is gone, the results stay for a moment
+    // Another order or another word: from the top. Without this the list follows the song that was the first one.
+    val before = remember { arrayOfNulls<Any>(2) }
+    SideEffect {
+        val which = if (seen.found) 0 else 1
+        if (before[which] != null && before[which] != seen.what) rows.requestScrollToItem(0)
+        before[which] = seen.what
+    }
     val now by model.now.collectAsStateWithLifecycle()
     val kept by Lists.kept.collectAsStateWithLifecycle()
     val hearts by Lists.hearts.collectAsStateWithLifecycle()
@@ -154,12 +166,13 @@ fun LibraryScreen(model: AppModel, allowed: Boolean, covered: Boolean, list: Laz
                     }
                 }
                 else -> Arriving(place) {
-                    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = 12.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
+                    // Each with rows of its own: with the same ones, closing the search would take the list along.
+                    key(rows) { CompositionLocalProvider(LocalMoving provides { rows.isScrollInProgress }) { LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(start = 12.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
                         items(shown, key = { it.id }, contentType = { 0 }) { song ->
                             SongRow(song, song.id == now?.id, song.id in hearts, { model.play(shown, song) }, { asks.song(song) })
                         }
-                    }
-                    Rail(list, shown.size) { i -> letter(shown.getOrNull(i), if (place == Place.Newest) Sort.Newest else sort) }
+                    } } }
+                    Rail(rows, shown.size) { i -> letter(shown.getOrNull(i), if (place == Place.Newest) Sort.Newest else sort) }
                 }
             }
         }
@@ -276,7 +289,15 @@ private fun MiniPlayer(model: AppModel, now: Now) {
                 val thin = 2.dp.toPx()                       // the edge to the list shows how far the song is
                 drawRect(look.groove, size = Size(size.width, thin))
                 drawRect(look.accent, size = Size(size.width * part.coerceIn(0f, 1f), thin))
-            }.pointerInput(Unit) { detectVerticalDragGestures { _, by -> if (by < -2.dp.toPx()) model.open.value = true } }.padding(start = 14.dp, end = 12.dp),
+            }.wipes {
+                when (it) {
+                    Way.Up -> model.open.value = true
+                    Way.Left -> model.skip(true)
+                    Way.Right -> model.skip(false)
+                    Way.Down -> return@wipes false
+                }
+                true
+            }.padding(start = 14.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tile(remember(now.id) { if (now.id > 0) ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, now.id) else null }, 44.dp)
