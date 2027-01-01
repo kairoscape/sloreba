@@ -40,12 +40,12 @@
 
 **What's new in 1.2.0** (at most 500 characters)
 
-    • Sleep timer: shows the time left and can stop at the end of the song
-    • Swipe to change songs, or swipe down to close the player
+    • The sleep timer now shows the time remaining and can stop at the end of the current song
+    • Swipe left or right to change songs, or down to close the player
     • Double-tap a slider to reset it
-    • Lower battery use and faster response with large music libraries
-    • Search now starts at the first result
-    • Fixed: playback did not stop after the last song with some files
+    • Reduced battery use and faster response with large music libraries
+    • Search results now open at the top of the list
+    • Fixed an issue where playback could continue after the last song had ended
 
 **What's new in 1.0.0**
 

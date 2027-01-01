@@ -60,7 +60,7 @@ Updated 1 January 2027. How to build it: [README.md](README.md).
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, changing a song's details, fading from one song into the next, Android Auto (Google
   checks car apps separately), seamless change between songs of different sample rates.
-- Google Play: 1.1.0 (version code 2) is in internal testing, so the next upload needs version code 3. The name
+- Google Play: 1.2.0 (version code 3) is in internal testing, so the next upload needs version code 4. The name
   `com.kairoscape.sloreba` is final. What is still open is at the top of `store/play-console.md`.
 - Test builds use the debug key, so a phone with one of them must delete it before it can install the app from Play.
 - 1.0.0 was tried on emulators with Android 17 and 8.0 (permission, list, player, notification, headphone button and

@@ -2,10 +2,10 @@
 
 Checked against Google's help pages on 30 December 2026. The rules change: if the Play Console says something else, it is right.
 
-## Where it stands (30 December 2026)
+## Where it stands (1 January 2027)
 
 Done in the Play Console: the app, its texts and pictures, every declaration, category and contact.
-1.1.0 (version code 2) is in **internal testing** since 31 December 2026, for the owner only. Nothing has been sent to Google for review.
+1.2.0 (version code 3) is in **internal testing** since 1 January 2027, for the owner only. Nothing has been sent to Google for review.
 
 Still open:
 - The closed test: all countries, at least 12 testers for 14 days.
@@ -17,7 +17,7 @@ Still open:
 
 1. The privacy policy must be online: `docs/privacy.md` has to be on the `main` branch. Open
    https://github.com/kairoscape/sloreba/blob/main/docs/privacy.md in a private window to check.
-2. `./store.sh` makes the upload key (the first time) and the file to upload:
+2. `bash store.sh` makes the upload key (the first time) and the file to upload:
    `app/build/outputs/bundle/release/app-release.aab`.
 3. Copy `~/keys/sloreba/upload.jks` to a second safe place and keep its password in a password manager.
 
@@ -58,7 +58,7 @@ A phone with a test build made here must delete it first: the Play version is si
 
 ## 5. Every update
 
-Raise `versionCode` by one in `app/build.gradle.kts` (and `versionName` as you like), run `./store.sh`, upload, and
+Raise `versionCode` by one in `app/build.gradle.kts` (and `versionName` as you like), run `bash store.sh`, upload, and
 release to a part of the users first (*staged rollout*, 20 %).
 
 ## If something goes wrong out there
