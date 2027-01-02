@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.2 (not released yet)
+## 0.14.2 (2027-01-02)
 
 - **The sounds are louder:** up to about 4 dB closer to the original song. Saved songs are as they were.
 - **The first time, songs play slowed,** with *Slowed + Reverb*. *Original* is one click away. If you already use
