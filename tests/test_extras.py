@@ -115,6 +115,21 @@ class ExtrasTest(unittest.TestCase):
         self.assertTrue(pump(lambda: not w.player.is_playing, 5))
         self.assertEqual((w._sleep, w.player._volume), (0, loud))
 
+    def test_it_waits_while_the_music_is_paused(self):
+        w = self.open(1, seconds=600)
+        w._ticker.stop()
+        w._set_sleep(15)
+        w._tick()
+        w._ticked -= 600                                     # ten minutes of silence
+        w._tick()
+        left = w._sleep - time.monotonic()
+        self.assertAlmostEqual(left, 1500, delta=2)          # the 15 are still there, after those ten
+        w._sleep -= 600
+        w.player.play()
+        w._ticked -= 600
+        w._tick()
+        self.assertAlmostEqual(w._sleep - time.monotonic(), 900, delta=2)
+
     def test_after_this_song(self):
         w = self.open(3, seconds=10)
         w._set_sleep("song")

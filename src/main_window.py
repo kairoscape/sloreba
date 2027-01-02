@@ -73,6 +73,7 @@ COLUMN = 660                   # on a wide window the player stays this wide, in
 SEARCH_FROM = 12               # songs in a list from which it can be searched
 SLEEP = (15, 30, 60)           # minutes the sleep timer offers
 KEEP_EVERY = 30.0              # seconds between notes of how far the song is, in case of a power cut
+SETTLE = 2.0                   # seconds a moving background goes on without music: to be seen, and to fill a new size
 LOOK_AGAIN = 5.0               # seconds before a folder is looked at again when the window comes to the front
 
 
@@ -397,6 +398,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._words_mine = False                     # given by the owner: these can be taken away
         self._words_turn = 0
         self._sleep: float | str = 0.0               # when the music stops, "song": after this one, 0: it doesn't
+        self._ticked = time.monotonic()              # the last look at the player
         self._sleeping = QtCore.QTimer(self, interval=150)      # turning the sound down
         self._sleeping.timeout.connect(self._softer)
         self._quieter = 1.0
@@ -458,6 +460,8 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._ticker.start()
         self._film = QtCore.QTimer(self, interval=50)                # a theme's moving background
         self._film.timeout.connect(self._move_scene)
+        self._lively = False                         # is there music? Without it the background rests
+        self._film_woken = 0.0
         self._moved = self._calm_looked = 0.0
         self._calm = False
 
@@ -904,6 +908,9 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         if not C["scene"] or not self.isVisible() or self.isMinimized():
             self._film.stop()                        # it starts again with the window or the theme
             return
+        if not self._lively and now - self._film_woken > SETTLE:
+            self._film.stop()                        # it starts again with the music
+            return
         if self._calm:
             self._film.setInterval(3000)
             return
@@ -916,6 +923,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
             self.update(region)
 
     def _wake_scene(self) -> None:
+        self._film_woken = time.monotonic()
         if not C["scene"]:
             self._scene = None
         elif not self._film.isActive():
@@ -1487,6 +1495,7 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "sidebar"):
             self._sync_sidebar()
+            self._wake_scene()                       # the larger part is still empty
         self.place_grips()
 
     def _choose_song(self) -> None:
@@ -2190,6 +2199,10 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._tick()
 
     def _tick(self) -> None:
+        now = time.monotonic()
+        if self._sleep and self._sleep != "song" and not self.player.is_playing:
+            self._sleep += now - self._ticked                # it waits with the music
+        self._ticked = now
         if self._audio is None:
             self._ticker.setInterval(250)
             return
@@ -2212,8 +2225,11 @@ class MainWindow(GlassWindow, QtWidgets.QMainWindow):
         self._ticker.setInterval(self._next_look(playing))
         playing = playing or (self._target is not None and self._start_when_ready)     # about to
         self._sync_remotes(playing, fraction)
+        self._lively = playing
         if not self.isVisible() or self.isMinimized():
             return
+        if playing and not self._film.isActive():
+            self._wake_scene()
         speed = self.params.speed
         self.play_btn.set_playing(playing)
         if self._target is not None:

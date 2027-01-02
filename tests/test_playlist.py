@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from src.audio_io import folder_songs
-from src.dsp import Moment, Params
+from src.dsp import PRESETS, Moment, Params
 
 
 class FolderSongsTest(unittest.TestCase):
@@ -51,8 +51,20 @@ class SoundMemoryTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tmp)
+            self.assertEqual(settings.last_sound(), PRESETS["Slowed + Reverb"], "the first time")
+            self.assertEqual(settings.last_sound(), PRESETS["Slowed + Reverb"], "and the next, if it was left so")
             settings.set_last_sound(Params(speed=0.85, reverb=0.5))
             self.assertEqual(settings.last_sound(), Params(speed=0.85, reverb=0.5))
+
+    def test_an_update_leaves_the_sound_alone(self):
+        from PySide6.QtCore import QSettings
+
+        from src import settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tmp)
+            settings.set_last_folder(tmp)                    # used before, and the sound never touched
+            self.assertEqual(settings.last_sound(), Params())
 
 
 if __name__ == "__main__":

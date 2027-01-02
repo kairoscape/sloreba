@@ -51,10 +51,10 @@ song ─► speed/pitch ─► headroom ─► bass shelf ─► underwater ─�
   - In tape mode, a windowed-sinc resampler reads the song faster or slower.
 - **Effects** (`src/dsp.py`): block-based, with state kept between blocks.
   - Filters are RBJ biquads, and the reverb is Freeverb (JUCE, through pedalboard).
-  - The input is first turned down by about as much as the bass and reverb will add. The
-    lookahead limiter therefore only acts as a safety net and never chops the bass, which was
-    the source of the "distortion on Bluetooth" problem.
-  - On a loud master song, every preset measures about 95 dB SDR.
+  - The input is first turned down by about two thirds of what the bass and reverb will add
+    (`LIVE_ROOM`). The lookahead limiter takes care of the rest, up to about 5 dB on a loud
+    master, without chopping the bass, which was the source of the "distortion on Bluetooth" problem.
+  - Saved songs leave room for all of it, so the limiter has nothing to do there.
 - **Playback** (`src/player.py`):
   - A render thread works about 90 ms ahead, and the sound-card callback only copies data.
   - Play/pause fades in and out, and seeks and mode switches crossfade, so nothing clicks.

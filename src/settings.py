@@ -17,7 +17,7 @@ from PySide6.QtCore import QSettings
 
 from .app import MAKER, NAME
 from .audio_io import default_save_dir
-from .dsp import Params
+from .dsp import PRESETS, Params
 
 _KEY_SAVE_DIR = "save/folder"
 _KEY_SOUND = "sound/last"
@@ -162,6 +162,9 @@ def sound_from_text(text: str) -> Params:
 
 
 def last_sound() -> Params:
+    """The sound of last time. The very first time it is slowed: that is what people come for."""
+    if not _store().allKeys():                       # not only without a sound: then it was left at the original
+        set_last_sound(PRESETS["Slowed + Reverb"])
     return sound_from_text(_store().value(_KEY_SOUND, "", str) or "{}")
 
 
