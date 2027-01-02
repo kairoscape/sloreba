@@ -7,10 +7,11 @@ Audio is float32, shaped (2, frames). The chain keeps state between blocks, so i
 live (one block per audio callback) or offline (export) and sound identical.
 
 Gain staging: songs are mastered to ~0 dBFS, so any boost pushes peaks past full scale. The
-input is first turned down by roughly what bass/reverb add, so the limiter is only a safety
-net. Without this, +10 dB of bass on a loud master measured ~12.7 dB SDR (clearly audible
-distortion). With it, every preset measures ~95 dB on a -0.5 dBFS master: the limiter never
-engages. Export restores full loudness with a plain gain (see audio_io.render).
+input is first turned down by about two thirds of what bass/reverb add, and the limiter sees to
+the rest: on most songs it does nothing, on a loud master it takes off up to ~5 dB. Leaving all
+of the room (as up to 0.14.1) never met the limiter, but made the presets 5-10 dB quieter than the
+song. Leaving none chops loud bass: clearly audible distortion. Saving does leave all of it
+(`roomy`), and gets full loudness back with a plain gain (see audio_io.render).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ EIGHT_D_RATE_HZ = 0.15
 SMOOTH_SECONDS = 0.03       # toggles / levels glide instead of clicking
 REVERB_HEADROOM_DB = 6.0
 STRETCH_HEADROOM_DB = 2.0   # Rubber Band / resampling can raise peaks a little
+LIVE_ROOM = 0.65            # how much of that room is left while playing (the phone has the same number)
 CEILING = 0.97
 BUTTERWORTH_Q = 1 / math.sqrt(2)
 
@@ -220,8 +222,9 @@ class LookaheadLimiter:
 class FxChain:
     """The live/offline effect chain. Set `params` any time; changes glide in over ~30 ms."""
 
-    def __init__(self, sr: int, params: Params | None = None) -> None:
+    def __init__(self, sr: int, params: Params | None = None, roomy: bool = False) -> None:
         self.sr = sr
+        self._room = 1.0 if roomy else LIVE_ROOM
         self.params = params or Params()
         self._bass_db = 0.0
         self._bass = _Filter(low_shelf(sr, BASS_HZ, 0.0))
@@ -241,11 +244,10 @@ class FxChain:
     def latency(self) -> int:
         return self.limiter.lookahead
 
-    @staticmethod
-    def _headroom(p: Params) -> float:
+    def _headroom(self, p: Params) -> float:
         stretched = abs(p.speed - 1) > 1e-4 or abs(p.pitch) > 1e-4
         db = p.bass_db + p.reverb * REVERB_HEADROOM_DB + (STRETCH_HEADROOM_DB if stretched else 0)
-        return 10 ** (-db / 20)
+        return 10 ** (-db * self._room / 20)
 
     def _mix(self, key: str, glided: np.ndarray, t: np.ndarray | None) -> np.ndarray:
         """Whole-song toggle (glided) combined with any moments of this effect covering t."""

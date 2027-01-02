@@ -74,7 +74,7 @@ For more control, add `"dark": {…}` or `"light": {…}` with any of the colour
 [mono.json](../assets/themes/mono.json).
 
 Add `"scene": "rain"`, `"snow"`, `"fireflies"` or `"stars"` for a moving background in your colours. It rests when the
-window is hidden, while the computer saves energy, and when animations are off (Windows: *Settings > Accessibility >
+music is paused or the window hidden, while the computer saves energy, and when animations are off (Windows: *Settings > Accessibility >
 Visual effects*; Ubuntu: *Settings > Accessibility > Seeing*).
 
 ## Covers

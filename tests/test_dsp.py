@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import math
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
 from src.audio_io import EXPORT_PEAK, export_name, render
 from src.biquads import sosfilt
-from src.dsp import CEILING, FxChain, Moment, Params
+from src.dsp import CEILING, PRESETS, FxChain, Moment, Params, lowpass
 from src.stream import Reader
 
 SR = 44100
@@ -88,15 +89,22 @@ class FxChainTest(unittest.TestCase):
         self.assertGreater(db, 12)
 
     def test_max_bass_on_full_scale_bass_is_not_distorted(self):
-        # The bug heard on Bluetooth: a loud master + big bass boost got chopped by the limiter.
-        # The chain is linear apart from the limiter, so compare with a -24 dB run scaled up.
-        loud = sine(60, 0.99, 1.5)
-        p = Params(bass=1, reverb=0.35)
-        real = run_fx(p, loud)
-        ref = run_fx(p, loud / 16) * 16
-        s = int(SR * 0.3)
-        sdr = 10 * math.log10(np.sum(ref[:, s:] ** 2) / np.sum((real[:, s:] - ref[:, s:]) ** 2))
-        self.assertGreater(sdr, 30)
+        # The bug heard on Bluetooth: a loud master + big bass boost got chopped by the limiter. It may
+        # turn the tone down, but it has to stay a tone: everything else is distortion.
+        y = run_fx(Params(bass=1, reverb=0.35), sine(60, 0.99, 2.5))[0, SR:]
+        t = np.arange(len(y)) / SR
+        basis = np.stack([np.sin(2 * np.pi * 60 * t), np.cos(2 * np.pi * 60 * t)], axis=1)
+        tone = basis @ np.linalg.lstsq(basis, y, rcond=None)[0]
+        self.assertGreater(10 * math.log10(np.sum(tone ** 2) / np.sum((y - tone) ** 2)), 30)
+
+    def test_the_presets_are_not_much_quieter_than_the_song(self):
+        rng = np.random.default_rng(1)
+        x = np.stack([sosfilt(lowpass(SR, 2000), rng.normal(size=(1, SR * 3)), np.zeros((1, 1, 2)))[0][0]] * 2)
+        x = (x / np.abs(x).max() * 0.9).astype(np.float32)
+        for name, p in PRESETS.items():
+            p = replace(p, speed=1, pitch=0, underwater=False, eightd=False)
+            quieter = 20 * math.log10(rms(x) / rms(run_fx(p, x)))
+            self.assertLess(quieter, 6, name)                   # Deep Slowed used to be 9.4 dB quieter
 
     def test_underwater_cuts_highs(self):
         x = sine(5000, 0.5, 1.0)
@@ -215,6 +223,12 @@ class ExportTest(unittest.TestCase):
         y = render(x, SR, Params(speed=0.85, reverb=0.4, bass=0.5))
         self.assertAlmostEqual(float(np.abs(y).max()), EXPORT_PEAK, places=4)
         self.assertGreater(y.shape[1], x.shape[1] / 0.85)   # slower + reverb tail
+
+    def test_saving_never_needs_the_limiter(self):
+        x, p = sine(60, 0.99, 2.0), Params(bass=1, reverb=0.35)
+        a, b = render(x, SR, p), render(x / 2, SR, p)
+        n = min(a.shape[1], b.shape[1])
+        np.testing.assert_allclose(a[:, :n], b[:, :n], atol=2e-3)
 
     def test_render_is_what_the_player_plays_only_louder(self):
         # Longer than the pieces render() measures in, ending in silence that has to go.

@@ -492,7 +492,7 @@ def render(
 ) -> np.ndarray | None:
     """The whole song through the same chain as live playback. None if cancelled."""
     reader = Reader(audio, sr, p, 0)
-    fx = FxChain(sr, p)
+    fx = FxChain(sr, p, roomy=True)
     # Let the reverb ring out, plus the limiter's lookahead.
     tail_len = fx.latency + (int(sr * 2.5) if p.reverb > 0 else 0)
     song = _Growing(int(audio.shape[1] / p.speed) + tail_len + 2 * block)
@@ -517,8 +517,8 @@ def render(
             end, peak = i + int(loud[-1]) + 1, max(peak, float(level[loud].max()))
     out = out[:, :end]
 
-    # Bring it up to full loudness: the live chain leaves headroom so the limiter rarely
-    # works; offline we know the true peak, so a plain gain restores level without distortion.
+    # Bring it up to full loudness. Playing, the limiter helps with that; here we know the true
+    # peak, so a plain gain does it without touching the sound.
     if peak > 0:
         out *= min(EXPORT_PEAK / peak, MAX_EXPORT_GAIN)
     return out

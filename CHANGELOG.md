@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.2 (not released yet)
+
+- **The sounds are louder:** up to about 4 dB closer to the original song. Saved songs are as they were.
+- **The first time, songs play slowed,** with *Slowed + Reverb*. *Original* is one click away. If you already use
+  Sloreba, your sound stays as it is.
+- **The sleep timer waits** while the music is paused.
+- **Moving themes rest** while the music is paused.
+
+## Android, next version (not released yet)
+
+- **The sounds are louder,** as on the computer.
+
 ## 0.14.1 (2026-12-31)
 
 - **Linux updates itself.** From this version on, *Update* fetches the new version, checks it and puts it in place, as on
