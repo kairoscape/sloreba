@@ -51,11 +51,11 @@ Updated 1 January 2027. How to build it: [README.md](README.md).
 - Songs that are converted or trimmed first (floats, many MP3 and AAC files) pass two sound steps, and then Media3 says
   "end of stream" again and again. `SoundProcessor` let the reverb ring out each time, so the last song never ended.
   `SongPlayerTest` fails without the fix.
+- After 1.2.0, not in a version yet: the presets are louder (variant B of three, agreed with the owner). `LIVE_ROOM` in `src/dsp.py` and
+  `kLiveRoom` in `effects.cpp` are the same number and change together. Loud recordings now meet the limiter, by up to
+  about 5 dB. The engines were compared on the PC and are the same; not yet heard on a phone.
 
 ## Not done
-- **Volume of the presets:** they are 5 to 10 dB quieter than the original, the room kept free so that bass never
-  distorts. Louder is possible (measured: +2 to +5 dB), but loud recordings are then limited by up to 5 dB. The owner
-  decides by ear. It has to change in `src/dsp.py` and `effects.cpp` together.
 - An hour on the phone with the screen off and no gaps: `python android/tools/gaps.py 62 gaps.log`.
 - The folder of pictures on the computer (`src/cover.py` draws covers there).
 - Saving songs, own themes, changing a song's details, fading from one song into the next, Android Auto (Google

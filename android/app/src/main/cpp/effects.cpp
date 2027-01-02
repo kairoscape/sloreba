@@ -10,7 +10,8 @@ namespace {
 // The same numbers as in src/dsp.py.
 constexpr double kMostBassDb = 15.0, kBassHz = 150.0, kUnderHz = 500.0, kPhoneLowHz = 400.0, kPhoneHighHz = 3400.0;
 constexpr float kPhoneDrive = 2.512f, kCeiling = 0.97f;
-constexpr double kPanHz = 0.15, kSmoothSeconds = 0.03, kReverbHeadroomDb = 6.0, kStretchHeadroomDb = 2.0;
+constexpr double kPanHz = 0.15, kSmoothSeconds = 0.03, kReverbHeadroomDb = 6.0, kStretchHeadroomDb = 2.0,
+                 kLiveRoom = 0.65;
 constexpr int kBlock = 64;
 
 // Towards a constant goal, a little with every sample. Says whether it is there.
@@ -128,7 +129,7 @@ void Limiter::clear() {
 void Limiter::run(float *l, float *r, int n) {
     float most = 0;
     for (int i = 0; i < n; i++) most = std::max(most, std::max(std::fabs(l[i]), std::fabs(r[i])));
-    if (most <= kCeiling && loudFor_ == 0 && env_ >= 1) {         // nearly always, thanks to the headroom
+    if (most <= kCeiling && loudFor_ == 0 && env_ >= 1) {         // mostly, thanks to the headroom
         for (int i = 0; i < n; i++) {
             std::swap(l[i], lineL_[at_]);
             std::swap(r[i], lineR_[at_]);
@@ -175,7 +176,7 @@ void Effects::set(const Params &p, bool now) {
     const bool stretched = std::fabs(p.speed - 1) > 1e-4f || std::fabs(p.pitch) > 1e-4f;
     bassTo_ = p.bass * kMostBassDb;
     beforeTo_ = static_cast<float>(
-        std::pow(10.0, -(bassTo_ + p.reverb * kReverbHeadroomDb + (stretched ? kStretchHeadroomDb : 0)) / 20));
+        std::pow(10.0, -(bassTo_ + p.reverb * kReverbHeadroomDb + (stretched ? kStretchHeadroomDb : 0)) * kLiveRoom / 20));
     wetTo_ = p.reverb * 1.5f;
     underTo_ = p.underwater, phoneTo_ = p.telephone, panTo_ = p.eightD;
     if (now) {

@@ -10,7 +10,7 @@ from unittest import mock
 import numpy as np
 from PySide6 import QtCore, QtGui
 
-from src import scenes, themes
+from src import main_window, scenes, themes
 from src.settings_window import Swatch
 from src.themes import Theme, contrast, find, included, parse
 from src.widgets import C
@@ -67,7 +67,7 @@ class MovingTest(unittest.TestCase):
         self.dir = sandbox.__enter__().dir
         self.addCleanup(sandbox.__exit__)
         self.addCleanup(lambda: C.update(find(themes.DEFAULT).palette(False)))
-        song(self.dir / "A" / "1.wav", 5)
+        song(self.dir / "A" / "1.wav", 60)
         calm = mock.patch.object(scenes, "calm", lambda: self.saving)
         calm.start()
         self.addCleanup(calm.stop)
@@ -105,6 +105,23 @@ class MovingTest(unittest.TestCase):
         self.assertTrue(pump(lambda: self.w._film.isActive(), 3))
         self.w.shut_down()
         self.assertFalse(self.w._film.isActive())
+
+    def test_it_rests_without_music(self):
+        with mock.patch.object(main_window, "SETTLE", 0.3):
+            self.w.player.pause()
+            self.wear("snow")
+            self.assertTrue(pump(lambda: self.w._scene is not None, 3), "the snow is there")
+            self.assertTrue(pump(lambda: not self.w._film.isActive(), 3))
+            self.assertIsNotNone(self.w._scene)
+            self.w.resize(1000, 800)
+            self.assertTrue(self.w._film.isActive(), "for the new size")
+            self.assertTrue(pump(lambda: not self.w._film.isActive(), 3))
+            self.w._toggle_play()
+            self.assertTrue(self.w._film.isActive())
+            pump(seconds=0.6)
+            self.assertTrue(self.w._film.isActive())
+            self.w._toggle_play()
+            self.assertTrue(pump(lambda: not self.w._film.isActive(), 3))
 
     def test_it_stands_still_while_the_computer_saves_energy(self):
         self.saving = True
